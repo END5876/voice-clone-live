@@ -1,0 +1,11 @@
+* text=auto
+# cmd 遇到 LF 加中文會切錯指令，.bat 一定要 CRLF
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+# 二進位
+*.wav binary
+*.zip binary
+*.7z binary
+*.png binary
+*.ico binary

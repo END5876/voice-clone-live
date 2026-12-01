@@ -1,0 +1,214 @@
+"""voice-clone-live
+
+兩種模式，在網頁介面（預設 http://127.0.0.1:8765）或快捷鍵切換：
+  語音克隆：你講話 → Whisper → (LLM 整理句子) → GPT-SoVITS 朋友聲音 → VB-Cable → Discord
+  即時變聲：你講話 → RVC 只換音色 → VB-Cable → Discord
+
+用法：
+    python main.py                 # 用 config.yaml
+    python main.py --mode rvc      # 用即時變聲模式啟動
+    python main.py --voice xiaoming
+    python main.py --no-browser
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+import threading
+import webbrowser
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+
+if sys.platform == "win32":
+    os.system("")  # 啟用 ANSI
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")
+    except AttributeError:
+        pass
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("-c", "--config", default="config.yaml")
+    ap.add_argument("--mode", choices=["clone", "rvc"])
+    ap.add_argument("--voice")
+    ap.add_argument("--port", type=int)
+    ap.add_argument("--no-browser", action="store_true")
+    args = ap.parse_args()
+    os.chdir(ROOT)                      # 設定檔、voices、data 都相對於專案資料夾，從捷徑啟動也不會找錯
+    if not str(ROOT).isascii():
+        print(f"\n[錯誤] 資料夾路徑有中文或特殊字元：{ROOT}\n"
+              "RVC 在這種路徑下會讀不到模型。請把整個資料夾搬到純英文路徑，例如 D:\\voice-clone-live，再重新開啟。\n")
+        sys.exit(1)
+
+    import uvicorn
+
+    from app.audio_io import AudioCapture
+    from app.config import Config
+    from app.controller import Controller, read_prefs
+    from app.engines import build_engines
+    from app.player import Player
+    from app.rewrite import Rewriter
+    from app.rvc_client import RVCClient
+    from app.tts_client import TTSClient
+    from app.voices import VoiceBank
+    from app.web import EventHub, create_app
+
+    cfg = Config.load(args.config)
+    if args.port:
+        cfg.app.web_port = args.port
+
+    voices = VoiceBank(cfg.voices.dir, args.voice or cfg.voices.default, overrides_path="data/overrides.json",
+                       trash_dir="data/trash")
+    print(f"[聲音] 共 {len(voices.voices)} 位：" + ("、".join(
+        f"{v.name}（{'克隆' if v.has_gsv else ''}{'/' if v.has_gsv and v.has_rvc else ''}{'變聲' if v.has_rvc else ''}）"
+        for v in voices.voices.values()) or "還沒有，可以在介面上匯入"))
+    for k, why in voices.problems.items():
+        print(f"[聲音] {k} 不能用：{why}")
+    engines = build_engines(cfg)
+
+    def make_stt():
+        from app.stt import STT
+        return STT(cfg.stt)
+
+    hub = EventHub()
+
+    def emit(ev: dict):
+        hub.publish(ev)
+        if ev.get("type") == "log":
+            extra = f"  {ev['latency']}" if ev.get("latency") else ""
+            print(f"[{ev.get('kind')}] {ev.get('text') or ev.get('voice', '')}{extra}", flush=True)
+
+    # 介面上選過的裝置優先；打不開（拔掉了、沒裝 VB-Cable）就退回預設，程式照樣開起來，錯誤顯示在介面上
+    prefs = read_prefs("data/prefs.json")
+    startup_errors = []
+    out_choice = prefs.get("output_device") or cfg.audio.output_device
+    try:
+        player = Player(out_choice, None, cfg.audio.monitor_volume)
+    except Exception as e:  # noqa: BLE001
+        startup_errors.append(f"打不開輸出裝置（送到 Discord 的那個）：{e}")
+        player = Player(None, None, cfg.audio.monitor_volume)
+    player.monitor_device = prefs.get("monitor_device") or cfg.audio.monitor_device or "default"
+    ctrl = Controller(
+        cfg, voices, player,
+        stt_factory=make_stt,
+        tts=TTSClient(cfg.tts),
+        rvc_factory=lambda **kw: RVCClient(cfg.rvc, **kw),
+        rewriter=Rewriter(cfg.rewrite),
+        emit=emit,
+        engines=engines,
+        prefs_path="data/prefs.json",
+    )
+
+    in_choice = prefs["input_device"] if "input_device" in prefs else cfg.audio.input_device
+    try:
+        capture = AudioCapture(in_choice, cfg.audio.sample_rate)
+        capture.start()
+    except Exception as e:  # noqa: BLE001
+        startup_errors.append(f"打不開麥克風「{in_choice}」，改用系統預設：{e}")
+        capture = AudioCapture(None, cfg.audio.sample_rate)
+        capture.start()
+    ctrl.capture = capture
+    try:
+        from app.audio_io import has_vb_cable
+        ctrl.cable_installed = has_vb_cable()      # 沒裝的話介面頂端常駐提示
+    except Exception as e:  # noqa: BLE001
+        print(f"[裝置] 查 VB-Cable 失敗：{e}", flush=True)
+    player.start()
+    ctrl.run_dispatcher(capture.frames)
+    for msg in startup_errors:
+        ctrl.log("error", msg)
+    ctrl.set_mode(args.mode or cfg.app.default_mode)
+    ctrl.load_prefs()
+    ctrl.start_voice_watch()
+
+    # 快捷鍵（打遊戲時不用切到瀏覽器）；朋友有增減時重新註冊
+    hotkeys = Hotkeys(ctrl, cfg.hotkeys)
+    hotkeys.register()
+    ctrl.on_voices_changed = hotkeys.register_voices
+
+    url = f"http://{cfg.app.web_host}:{cfg.app.web_port}"
+    print("\n" + "=" * 60)
+    print(f"  介面：{url}")
+    print("  Discord 的輸入裝置請選「CABLE Output」（A/B 版是 CABLE-A Output）")
+    print("  關掉這個視窗就會結束，GPT-SoVITS / RVC 也會一起關掉")
+    print("=" * 60 + "\n", flush=True)
+    if cfg.app.open_browser and not args.no_browser:
+        threading.Timer(1.2, webbrowser.open, args=(url,)).start()
+
+    try:
+        uvicorn.run(create_app(ctrl, hub), host=cfg.app.web_host, port=cfg.app.web_port, log_level="warning")
+    finally:
+        capture.stop()
+        player.close()
+        ctrl.rvc.close()
+        for eng in engines.values():
+            eng.stop()
+
+
+class Hotkeys:
+    def __init__(self, ctrl, cfg):
+        self.ctrl, self.cfg = ctrl, cfg
+        self.kb = None
+        self.voice_handles: list = []
+        self._warned: set = set()          # 同一個衝突只提示一次
+        self._lock = threading.Lock()
+
+    def register(self):
+        try:
+            import keyboard
+            self.kb = keyboard
+            hk = self.cfg
+            keyboard.add_hotkey(hk.cancel, _safe(self.ctrl.cancel, self.ctrl))
+            keyboard.add_hotkey(hk.toggle_rewrite, _safe(self.ctrl.toggle_rewrite, self.ctrl))
+            keyboard.add_hotkey(hk.next_voice, _safe(self.ctrl.next_voice, self.ctrl))
+            keyboard.add_hotkey(hk.toggle_mode, _safe(self.ctrl.toggle_mode, self.ctrl))
+        except Exception as e:  # noqa: BLE001
+            print(f"[快捷鍵] 無法註冊：{e}（介面仍可使用）")
+            self.kb = None
+            return
+        self.register_voices()
+
+    def register_voices(self):
+        """朋友的快捷鍵；同一個鍵設給兩個人或跟全域快捷鍵撞到時，只留第一個並提示。"""
+        if not self.kb:
+            return
+        with self._lock:
+            for h in self.voice_handles:
+                try:
+                    self.kb.remove_hotkey(h)
+                except (KeyError, ValueError):
+                    pass
+            self.voice_handles = []
+            used = {k.lower(): "全域快捷鍵" for k in self.cfg.model_dump().values()}
+            for v in list(self.ctrl.voices.voices.values()):
+                if not v.hotkey:
+                    continue
+                if v.hotkey in used:
+                    if (v.key, v.hotkey, used[v.hotkey]) not in self._warned:
+                        self._warned.add((v.key, v.hotkey, used[v.hotkey]))
+                        self.ctrl.log("error", f"{v.name} 的快捷鍵 {v.hotkey.upper()} 已經給了{used[v.hotkey]}，"
+                                               f"改 voices\\{v.key}\\voice.yaml 的 hotkey")
+                    continue
+                try:
+                    self.voice_handles.append(
+                        self.kb.add_hotkey(v.hotkey, _safe(self.ctrl.select_voice, self.ctrl), args=(v.key,)))
+                    used[v.hotkey] = v.name
+                except (ValueError, KeyError) as e:
+                    self.ctrl.log("error", f"{v.name} 的快捷鍵 {v.hotkey} 無法使用：{e}")
+
+
+def _safe(fn, ctrl):
+    """快捷鍵觸發的錯誤（例如這位朋友沒有目前模式的素材）顯示在介面上，不要讓執行緒噴錯。"""
+    def run(*a):
+        try:
+            fn(*a)
+        except (ValueError, KeyError) as e:
+            ctrl.log("error", str(e))
+    return run
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,208 @@
+"""播放：把 TTS 吐出的 PCM 推進緩衝，OutputStream 從緩衝拿資料送到 VB-Cable（和選用的耳機監聽）。"""
+from __future__ import annotations
+
+import collections
+import threading
+from math import gcd
+
+import numpy as np
+from scipy.signal import resample_poly
+
+from .audio_io import find_device
+
+
+LIMIT_KNEE = 0.7      # 超過這個值（約 −3 dBFS）開始平滑壓縮
+LIMIT_CEIL = 0.95     # 最大不會超過這個值，留一點餘裕給 Discord 的處理
+
+
+def soft_limit(x: np.ndarray) -> np.ndarray:
+    """軟限幅：小聲的完全不動，大聲的用 tanh 平滑壓到 LIMIT_CEIL 以下。
+    硬截斷（np.clip）會產生方波般的破音，Discord 的噪音抑制也容易把它當成噪音濾掉。"""
+    a = np.abs(x)
+    over = a > LIMIT_KNEE
+    if not over.any():
+        return x
+    y = x.copy()
+    room = LIMIT_CEIL - LIMIT_KNEE
+    y[over] = np.sign(x[over]) * (LIMIT_KNEE + room * np.tanh((a[over] - LIMIT_KNEE) / room))
+    return y
+
+
+def resample(pcm: np.ndarray, sr_in: int, sr_out: int) -> np.ndarray:
+    if sr_in == sr_out or len(pcm) == 0:
+        return pcm
+    g = gcd(sr_in, sr_out)
+    return resample_poly(pcm, sr_out // g, sr_in // g).astype(np.float32)
+
+
+class _Sink:
+    """單一輸出裝置。緩衝是 deque of ndarray，callback 從頭取。"""
+
+    def __init__(self, device, volume: float = 1.0):
+        import sounddevice as sd
+
+        self.device = find_device(device, "output")
+        info = sd.query_devices(self.device if self.device is not None else sd.default.device[1])
+        self.sr = int(info["default_samplerate"])
+        self.channels = min(2, int(info["max_output_channels"]))
+        self.name = info["name"]
+        self.volume = volume
+        self._buf: collections.deque[np.ndarray] = collections.deque()
+        self._lock = threading.Lock()
+        self._stream = sd.OutputStream(
+            device=self.device, samplerate=self.sr, channels=self.channels,
+            dtype="float32", blocksize=0, latency="low", callback=self._callback,
+        )
+
+    def start(self):
+        self._stream.start()
+
+    def push(self, pcm: np.ndarray):
+        pcm = soft_limit(pcm * self.volume if self.volume != 1.0 else pcm)
+        with self._lock:
+            self._buf.append(pcm)
+
+    def clear(self):
+        with self._lock:
+            self._buf.clear()
+
+    def trim(self, max_samples: int):
+        """緩衝超過 max_samples 就丟掉最舊的資料。"""
+        with self._lock:
+            total = sum(len(b) for b in self._buf)
+            while total > max_samples and self._buf:
+                head = self._buf[0]
+                drop = min(len(head), total - max_samples)
+                if drop == len(head):
+                    self._buf.popleft()
+                else:
+                    self._buf[0] = head[drop:]
+                total -= drop
+
+    @property
+    def pending_samples(self) -> int:
+        with self._lock:
+            return sum(len(b) for b in self._buf)
+
+    def _callback(self, outdata, frames, time_info, status):
+        out = np.zeros(frames, dtype=np.float32)
+        filled = 0
+        with self._lock:
+            while filled < frames and self._buf:
+                head = self._buf[0]
+                take = min(frames - filled, len(head))
+                out[filled:filled + take] = head[:take]
+                filled += take
+                if take == len(head):
+                    self._buf.popleft()
+                else:
+                    self._buf[0] = head[take:]
+        np.clip(out, -1.0, 1.0, out=out)
+        outdata[:] = out[:, None]  # 單聲道複製到所有聲道
+
+    def close(self):
+        self._stream.stop()
+        self._stream.close()
+
+
+class Player:
+    """主輸出（VB-Cable）＋選用的監聽（自己耳機聽）。監聽可以在執行中開關。"""
+
+    def __init__(self, output_device, monitor_device=None, monitor_volume: float = 0.6):
+        self.output_choice = output_device      # "auto" = 自動找 VB-Cable，或裝置名稱
+        self.main = _Sink(output_device)
+        self.main_volume = 1.0                  # 送到 Discord 的音量（介面可調 0–2）
+        self.monitor: _Sink | None = None
+        self.monitor_device = monitor_device if monitor_device is not None else "default"
+        self.monitor_volume = monitor_volume
+        self._started = False
+        self.sinks = [self.main]          # 整個換掉，播放執行緒不會讀到改到一半的 list
+        print(f"[播放] 輸出到：{self.main.name}（{self.main.sr} Hz）")
+        if monitor_device is not None:
+            self.set_monitor(True)
+
+    def start(self):
+        self._started = True
+        for s in self.sinks:
+            s.start()
+
+    def set_monitor(self, on: bool):
+        """打開時送一份到監聽裝置（default = 系統預設輸出，通常就是你的耳機）。"""
+        if on and self.monitor is None:
+            from .audio_io import _is_vb_cable_playback
+
+            s = _Sink(self.monitor_device, volume=self.monitor_volume)
+            if _is_vb_cable_playback(s.name) or s.name == self.main.name:
+                s.close()
+                raise ValueError("側音裝置跟輸出是同一個，聲音會重複送進去。"
+                                 "在「側音裝置」選你的耳機")
+            if self._started:
+                s.start()
+            self.monitor = s
+            self.sinks = [self.main, s]
+            print(f"[播放] 監聽：{s.name}（{s.sr} Hz）")
+        elif not on and self.monitor is not None:
+            s, self.monitor = self.monitor, None
+            self.sinks = [self.main]
+            s.close()
+
+    def set_monitor_device(self, choice):
+        """換監聽裝置（"default" = 系統預設播放裝置）；監聽開著就立刻換過去，失敗時退回原本的。"""
+        old = self.monitor_device
+        self.monitor_device = choice or "default"
+        if self.monitor is not None:
+            self.set_monitor(False)
+            try:
+                self.set_monitor(True)
+            except Exception:
+                self.monitor_device = old
+                self.set_monitor(True)
+                raise
+
+    def set_main(self, choice):
+        """換送到 Discord 的裝置。回傳取樣率有沒有變（RVC 要依新的取樣率重新載入）。"""
+        new = _Sink(choice, volume=self.main_volume)
+        if self.monitor is not None and new.name == self.monitor.name:
+            new.close()
+            raise ValueError("輸出裝置不能跟側音裝置一樣")
+        if self._started:
+            new.start()
+        old, self.main = self.main, new
+        self.output_choice = choice
+        self.sinks = [new] + ([self.monitor] if self.monitor else [])
+        old.close()
+        print(f"[播放] 輸出到：{new.name}（{new.sr} Hz）")
+        return new.sr != old.sr
+
+    def set_main_volume(self, v: float):
+        self.main_volume = v
+        self.main.volume = v
+
+    def set_monitor_volume(self, v: float):
+        self.monitor_volume = v
+        if self.monitor is not None:
+            self.monitor.volume = v
+
+    def push(self, sr: int, pcm: np.ndarray):
+        for s in self.sinks:
+            s.push(resample(pcm, sr, s.sr))
+
+    def clear(self):
+        for s in self.sinks:
+            s.clear()
+
+    def trim(self, max_seconds: float):
+        for s in self.sinks:
+            s.trim(int(max_seconds * s.sr))
+
+    @property
+    def output_sr(self) -> int:
+        return self.main.sr
+
+    @property
+    def is_playing(self) -> bool:
+        return self.main.pending_samples > 0
+
+    def close(self):
+        for s in self.sinks:
+            s.close()

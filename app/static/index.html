@@ -1,0 +1,914 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>voice-clone-live</title>
+<!-- 先決定深淺色再畫面，避免先亮後暗 -->
+<script>try{var t=localStorage.getItem("vcl-theme");document.documentElement.dataset.theme=t||(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light")}catch(e){document.documentElement.dataset.theme="light"}</script>
+<!-- 名字用霞鶩文楷；離線時退回標楷體 -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=LXGW+WenKai+TC&display=swap" rel="stylesheet">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='11' y='3' width='10' height='17' rx='5' fill='%231F5FD1'/%3E%3Cpath d='M7 15a9 9 0 0 0 18 0M16 24v5' stroke='%231F5FD1' stroke-width='3' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
+<style>
+/* ===================== Token =====================
+   強調色 --accent ＝ 可以點的東西與選取中（主要按鈕、選中的模式與朋友、開關、滑桿、錄音中）。
+   紅色 --danger 只給錯誤，一律搭配「!」圖示與文字。
+   卡片無框無陰影；陰影只給浮層（提示條）。
+   z-index：頁首 50、選單 150、拖放遮罩 180、提示條 200、確認框（<dialog> 頂層）。 */
+:root{
+  --paper:#FFFFFF; --card:#F0F3F7; --surface:#FFFFFF; --surface-hover:#E4E9F0;
+  --chip-bg:#DFE4EB; --line:#C9CED6;
+  --text:#1B1E24; --text-2:#4A515C; --text-3:#757D89;
+  --accent:#1F5FD1; --accent-tint:#DCE7FB; --on-accent:#FFFFFF;
+  --danger:#B3261E; --danger-bg:#FCE8E6;
+  --danger-solid:#A21F18;   /* 錯誤提示條、確認框破壞按鈕的實色底，固定配白字（對比 6:1） */
+  --scrim:rgba(20,24,32,.36);
+  --toast-bg:#2B2F36; --on-toast:#F2F3F5;
+  --shadow-sm:0 1px 2px rgba(20,24,32,.14);
+  --shadow-pop:0 10px 30px rgba(20,24,32,.22);
+  --r-sm:6px; --r-md:10px; --r-lg:14px;
+  --gutter:24px;
+  --ui:"Segoe UI","Microsoft JhengHei","PingFang TC","Noto Sans TC",system-ui,sans-serif;
+  --hand:"LXGW WenKai TC","DFKai-SB","BiauKai","標楷體",serif;
+  color-scheme:light;
+}
+:root[data-theme=dark]{
+  --paper:#131416; --card:#22252A; --surface:#1A1C20; --surface-hover:#2E3238;
+  --chip-bg:#2E3238; --line:#41464E;
+  --text:#E6E8EB; --text-2:#B9BEC6; --text-3:#8A909A;
+  --accent:#A8C7FA; --accent-tint:#203A63; --on-accent:#0B2350;
+  --danger:#F2B8B5; --danger-bg:#3D2624; --danger-solid:#8C1D18;
+  --toast-bg:#E6E8EB; --on-toast:#1B1E24;   /* 深色下提示條反白才浮得起來 */
+  --scrim:rgba(0,0,0,.6);
+  --shadow-sm:0 1px 2px rgba(0,0,0,.4);
+  --shadow-pop:0 12px 36px rgba(0,0,0,.6);
+  color-scheme:dark;
+}
+
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%}
+body{background:var(--paper);color:var(--text);font:14.5px/1.55 var(--ui);font-variant-numeric:tabular-nums;-webkit-tap-highlight-color:transparent}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+[hidden]{display:none !important}
+body.mode-clone .only-rvc, body.mode-rvc .only-clone{display:none !important}
+kbd{font:600 12px/1 var(--ui);padding:4px 7px;min-width:24px;display:inline-block;text-align:center;border-radius:var(--r-sm);background:var(--chip-bg);color:var(--text-2)}
+.ic{flex:none;display:inline-grid;place-items:center;width:18px;height:18px;border-radius:50%;background:var(--danger);color:var(--paper);font:700 12px/1 var(--ui)}
+
+/* ---------- 按鈕：主要（實心／柔色）、次要外框、文字 ---------- */
+.btn{min-height:44px;padding:0 18px;border-radius:var(--r-md);border:1px solid var(--line);background:transparent;color:var(--text-2);white-space:nowrap;transition:background .15s,transform .06s}
+.btn:hover{background:var(--surface-hover)}
+.btn:active{transform:scale(.97)}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.btn-primary{background:var(--accent-tint);color:var(--accent);border-color:transparent;font-weight:600}
+.btn-primary:hover{background:color-mix(in srgb,var(--accent) 22%,var(--accent-tint))}
+.btn-text{min-height:44px;margin:-6px -10px;padding:0 10px;border:0;background:none;color:var(--accent);border-radius:var(--r-sm)}
+.btn-text:hover{background:var(--surface-hover)}
+.icon-btn{width:40px;height:40px;border-radius:50%;border:0;background:transparent;color:var(--text-2);display:grid;place-items:center;flex:none}
+.icon-btn:hover{background:var(--surface-hover)}
+.icon-btn svg{width:20px;height:20px}
+:root[data-theme=dark] .icon-btn .moon,:root:not([data-theme=dark]) .icon-btn .sun{display:none}
+
+/* 分段按鈕 */
+.seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;background:var(--chip-bg);padding:3px;border-radius:var(--r-md)}
+.seg button{border:0;background:none;min-height:36px;padding:0 14px;border-radius:var(--r-sm);color:var(--text-2);white-space:nowrap}
+.seg button[aria-pressed=true]{background:var(--surface);color:var(--accent);font-weight:600;box-shadow:var(--shadow-sm)}
+
+/* ---------- 頁首 ---------- */
+header{position:sticky;top:0;z-index:50;display:flex;align-items:center;gap:20px;flex-wrap:nowrap;min-height:64px;
+  padding:max(8px,env(safe-area-inset-top)) max(var(--gutter),env(safe-area-inset-right)) 8px max(var(--gutter),env(safe-area-inset-left));
+  background:color-mix(in srgb,var(--paper) 92%,transparent);backdrop-filter:blur(10px)}
+.brand{font-weight:700;font-size:15px;white-space:nowrap}
+#modes{min-width:260px}
+#modes button{min-height:38px;font-size:15px}
+.backends{display:flex;gap:16px;margin-left:auto;font-size:13px;color:var(--text-3);white-space:nowrap}
+.backends span{display:inline-flex;align-items:center;gap:6px}
+.backends span::before{content:"";width:7px;height:7px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--text-3)}
+.backends .ready::before{background:var(--text-3)}
+.backends .busy::before{background:var(--text-3);animation:blink 1s infinite}
+.backends .bad{color:var(--danger)}
+.backends .bad::before{background:var(--danger);box-shadow:none}
+@keyframes blink{50%{opacity:.25}}
+
+/* ---------- 版面 ---------- */
+.layout{display:grid;gap:20px;align-items:start;max-width:1480px;margin:0 auto;
+  grid-template-columns:260px minmax(0,1fr) 320px;grid-template-rows:auto 1fr;grid-template-areas:"friends main settings" "friends log settings";
+  padding:4px max(var(--gutter),env(safe-area-inset-right)) max(32px,env(safe-area-inset-bottom)) max(var(--gutter),env(safe-area-inset-left))}
+.main{grid-area:main;display:flex;flex-direction:column;gap:16px;min-width:0}
+#friends-card{grid-area:friends}
+#log-card{grid-area:log;min-width:0}
+#settings-card{grid-area:settings}
+.card{background:var(--card);border-radius:var(--r-lg);padding:16px}
+.card h2{margin:0 0 10px;font-size:14.5px;font-weight:600;display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:32px;flex-wrap:nowrap}
+.card h2 small{font-size:13px;font-weight:400;color:var(--text-3)}
+
+/* 需要處理的問題：常駐橫幅，解決才消失 */
+.banner{display:flex;align-items:center;gap:12px;background:var(--danger-bg);border-radius:var(--r-md);padding:10px 12px 10px 14px}
+.banner .msg{flex:1;min-width:0}
+a.btn{display:inline-flex;align-items:center;text-decoration:none}
+.banner .btn{flex:none}
+
+/* ---------- 舞台：目前扮成誰（整頁唯一的大字） ---------- */
+.stage{display:flex;flex-direction:column;align-items:center;gap:18px;padding:28px 24px 24px;text-align:center;transition:box-shadow .15s}
+body[data-status=recording] .stage{box-shadow:inset 0 0 0 2px var(--accent)}
+.who-label{font-size:13px;color:var(--text-3);margin-bottom:-14px}
+.name{font-family:var(--hand);font-size:clamp(52px,8vw,96px);line-height:1.15;max-width:100%;overflow-wrap:anywhere}
+.name.swap{animation:swap .3s cubic-bezier(.2,.8,.2,1)}
+@keyframes swap{from{opacity:0;transform:translateY(10px)}}
+.status{display:inline-flex;align-items:center;gap:8px;min-height:24px;color:var(--text-2)}
+.status::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--text-3);flex:none}
+body[data-status=recording] .status::before,
+body[data-status=converting] .status::before{background:var(--accent);animation:blink 1s infinite}
+body[data-status=transcribing] .status::before,
+body[data-status=speaking] .status::before,
+body[data-status=loading] .status::before{animation:blink 1s infinite}
+body[data-status=error] .status{color:var(--danger)}
+body[data-status=error] .status::before{background:var(--danger)}
+.meter{width:min(360px,100%);height:4px;border-radius:4px;background:var(--chip-bg);overflow:hidden}
+.meter i{display:block;height:100%;width:0;background:var(--text-3);transition:width .1s linear}
+.controls{display:flex;gap:12px;align-items:center;justify-content:center;flex-wrap:wrap;min-height:56px}
+.talk{min-height:56px;padding:0 44px;border:0;border-radius:999px;background:var(--accent);color:var(--on-accent);font-size:17px;font-weight:700;
+  touch-action:none;user-select:none;-webkit-user-select:none;transition:transform .06s,background .15s}
+.talk:hover{background:color-mix(in srgb,var(--accent) 88%,var(--text))}
+.talk.held{transform:scale(.96);background:color-mix(in srgb,var(--accent) 75%,var(--text))}
+
+/* RVC 數據 */
+.stats{display:grid;grid-template-columns:repeat(3,auto);justify-content:center;gap:4px 40px}
+.stat .v b{font-size:28px;font-weight:600;line-height:1.2}
+.stat .v small,.unit{font-size:12.5px;color:var(--text-3);margin-left:3px;font-weight:400}
+.stat .k{font-size:12.5px;color:var(--text-3)}
+.stat.over .v b{color:var(--danger)}
+.slow{display:inline-flex;align-items:center;gap:8px;color:var(--danger);font-size:13.5px;margin:0}
+
+/* ---------- 紀錄 ---------- */
+.log{display:flex;flex-direction:column;gap:8px;max-height:46vh;overflow:auto;margin:0 -4px;padding:0 4px}
+.empty{color:var(--text-3);margin:4px 0 8px}
+.utt{background:var(--surface);border-radius:var(--r-md);padding:10px 14px;display:grid;gap:4px}
+.utt p{margin:0}
+body.mode-rvc .utt{display:none}
+.said{font-size:15.5px}
+.rew{color:var(--text-2)}
+.tag{font-size:12px;color:var(--text-3);margin-right:8px}
+.lat{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;gap:12px;font-size:12.5px;color:var(--text-3)}
+.lat b{font-size:17px;font-weight:600;color:var(--text)}
+.lat .who{color:var(--text-2)}
+.note-line{font-size:13px;color:var(--text-3);padding:0 4px}
+.err-line{display:flex;gap:8px;align-items:flex-start;color:var(--danger);font-size:13.5px;padding:0 4px}
+.err-line .ic{margin-top:1px}
+.say{display:flex;gap:8px;margin-top:12px}
+.say input{flex:1;min-width:0;min-height:44px;background:var(--surface);border:1px solid var(--line);border-radius:var(--r-md);padding:0 14px;outline:none}
+.say input:focus-visible{border-color:var(--accent);outline:2px solid var(--accent);outline-offset:-1px}
+
+/* ---------- 朋友 ---------- */
+.friends{display:flex;flex-direction:column;gap:2px}
+.friend{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:8px;min-height:44px;padding:7px 10px 7px 12px;
+  border:0;border-radius:var(--r-md);background:transparent;text-align:left;color:var(--text)}
+.friend:hover{background:var(--surface-hover)}
+.friend[aria-pressed=true]{background:var(--accent-tint);color:var(--accent);font-weight:600}
+.friend[aria-disabled=true]{opacity:.5;cursor:not-allowed}
+.friend .nm{font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.friend .sub{grid-column:1/-1;font-size:12.5px;color:var(--text-3);font-weight:400}
+.friend .sub:empty{display:none}
+/* 每列的「⋯」選單鈕：滑鼠移過才出現，蓋在快捷鍵的位置；觸控常駐 */
+.frow{position:relative}
+.frow .friend{width:100%}
+.row-more{position:absolute;right:4px;top:4px;width:36px;height:36px;border:0;border-radius:var(--r-sm);background:transparent;color:var(--text-2);opacity:0;display:grid;place-items:center}
+.row-more:hover{background:color-mix(in srgb,var(--text) 8%,transparent)}
+.frow:hover .row-more,.row-more:focus-visible,.row-more[aria-expanded=true]{opacity:1}
+.frow:hover kbd,.frow:has(.row-more[aria-expanded=true]) kbd,.frow:has(.row-more:focus-visible) kbd{visibility:hidden}
+@media (hover:none){.row-more{opacity:1}.frow kbd{display:none}}
+.frow.bad{display:grid;gap:2px;padding:8px 48px 8px 12px;border-radius:var(--r-md)}
+.frow.bad .nm{color:var(--text-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.frow.bad .why{display:flex;gap:6px;align-items:flex-start;font-size:12.5px;color:var(--danger)}
+.frow.bad .why .ic{width:16px;height:16px;font-size:11px;margin-top:1px}
+.friends-empty{display:grid;justify-items:start;gap:10px;padding:4px 2px 6px}
+.friends-empty b{font-size:15px}
+.friends-empty .row{display:flex;gap:8px;flex-wrap:wrap}
+.card-foot{margin-top:8px;padding-left:2px}
+.card h2 .acts{display:flex;align-items:center;gap:14px}
+
+/* 選單（浮層才有陰影） */
+.menu{position:fixed;z-index:150;min-width:140px;padding:6px;border-radius:var(--r-md);background:var(--surface);box-shadow:var(--shadow-pop);display:grid}
+.menu button{min-height:40px;border:0;background:none;text-align:left;padding:0 12px;border-radius:var(--r-sm);color:var(--text)}
+.menu button:hover,.menu button:focus-visible{background:var(--surface-hover);outline-offset:-2px}
+.menu .danger{color:var(--danger)}
+
+/* 確認框：只有需要使用者做決定的事才用；破壞按鈕實心紅 */
+dialog{border:0;padding:20px;border-radius:var(--r-lg);background:var(--surface);color:var(--text);box-shadow:var(--shadow-pop);width:min(420px,calc(100vw - 28px))}
+dialog::backdrop{background:var(--scrim)}
+dialog h3{margin:0 0 6px;font-size:17px}
+dialog p{margin:0 0 18px;color:var(--text-2)}
+dialog .row{display:flex;justify-content:flex-end;gap:8px}
+.btn-danger-solid{background:var(--danger-solid);color:#fff;border-color:transparent;font-weight:600}
+.btn-danger-solid:hover{background:color-mix(in srgb,var(--danger-solid) 85%,#000)}
+@media (max-width:640px){
+  dialog{margin:auto 0 0;width:100%;max-width:none;border-radius:var(--r-lg) var(--r-lg) 0 0;padding-bottom:max(20px,env(safe-area-inset-bottom))}
+}
+
+/* 拖放 .zip 匯入 */
+.drop{position:fixed;inset:0;z-index:180;display:none;place-items:center;background:var(--scrim);pointer-events:none}
+.drop div{padding:28px 40px;border-radius:var(--r-lg);background:var(--surface);border:2px dashed var(--accent);font-size:17px;font-weight:600}
+body.dragging .drop{display:grid}
+
+/* ---------- 設定 ---------- */
+.set{display:grid;gap:12px}
+#monitor-group,#device-group{margin-bottom:12px}
+.group{background:var(--surface);border-radius:var(--r-md);padding:14px;display:grid;gap:18px}
+.group h3{margin:0 0 -6px;font-size:13px;font-weight:600;color:var(--text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.field{display:grid;gap:6px}
+.field .hd{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+.field output b{font-size:15px;font-weight:600}
+.field output small{font-size:12px;color:var(--text-3);margin-left:3px}
+.field.dim{opacity:.5}
+.note{font-size:12.5px;color:var(--text-3);line-height:1.45}
+.note:empty{display:none}
+input[type=range]{width:100%;margin:6px 0;accent-color:var(--accent)}
+select{width:100%;min-height:40px;background:var(--surface);border:1px solid var(--line);border-radius:var(--r-md);padding:0 10px}
+.switch{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px 12px}
+.switch .note{grid-column:1/-1}
+.toggle{width:44px;height:26px;border-radius:999px;border:0;background:var(--line);position:relative;transition:background .2s}
+.toggle::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:var(--surface);box-shadow:var(--shadow-sm);transition:left .2s}
+.toggle[aria-checked=true]{background:var(--accent)}
+.toggle[aria-checked=true]::after{left:21px}
+.toggle:disabled{opacity:.45;cursor:not-allowed}
+details.more summary{list-style:none;display:flex;align-items:center;justify-content:space-between;min-height:44px;padding:0 14px;border-radius:var(--r-md);cursor:pointer;color:var(--text-2)}
+details.more summary::-webkit-details-marker{display:none}
+details.more summary::after{content:"";width:8px;height:8px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(45deg) translateY(-3px);transition:transform .2s}
+details.more[open] summary::after{transform:rotate(-135deg) translateY(-1px)}
+details.more summary:hover{background:var(--surface-hover)}
+details.more[open] summary{margin-bottom:8px}
+.keys{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 12px;align-items:center;font-size:13.5px;color:var(--text-2);padding:0 14px 6px}
+.keys kbd{justify-self:start}
+
+/* ---------- 提示條 ---------- */
+#toasts{position:fixed;z-index:200;right:max(20px,env(safe-area-inset-right));bottom:max(20px,env(safe-area-inset-bottom));display:flex;flex-direction:column;align-items:flex-end;gap:8px;pointer-events:none}
+.toast{pointer-events:auto;display:flex;align-items:center;gap:12px;max-width:min(440px,calc(100vw - 28px));min-height:44px;padding:8px 8px 8px 16px;border-radius:var(--r-md);
+  background:var(--toast-bg);color:var(--on-toast);box-shadow:var(--shadow-pop);opacity:0;transform:translateY(8px);transition:opacity .2s,transform .2s}
+.toast.show{opacity:1;transform:none}
+.toast .msg{flex:1;padding:4px 8px 4px 0}
+.toast:not(:has(button)){padding-right:16px}
+.toast.bad{background:var(--danger-solid);color:#fff}
+.toast.bad .ic{background:#fff;color:var(--danger-solid)}
+.t-act,.t-x{flex:none;min-height:32px;border:0;border-radius:var(--r-sm);background:color-mix(in srgb,currentColor 12%,transparent);color:inherit}
+.t-act{padding:0 12px;font-weight:600}
+.t-x{width:32px;font-size:18px;line-height:1;background:transparent}
+.t-x:hover{background:color-mix(in srgb,currentColor 12%,transparent)}
+
+/* ---------- 響應式 ---------- */
+@media (max-width:1100px){
+  .layout{grid-template-columns:minmax(0,1fr) 300px;grid-template-rows:auto 1fr;grid-template-areas:"main friends" "log settings"}
+}
+@media (max-width:700px){
+  :root{--gutter:14px}
+  header{gap:12px}
+  .brand,.backends{display:none}
+  #modes{flex:1;min-width:0}
+  .layout{grid-template-columns:minmax(0,1fr);grid-template-rows:none;grid-template-areas:"main" "friends" "log" "settings"}
+  .stage{padding:22px 16px 18px}
+  .stats{gap:4px 24px}
+  #toasts{left:14px;right:14px;align-items:stretch}
+  .toast{max-width:none}
+}
+@media (pointer:coarse){
+  .seg button,#modes button{min-height:44px}
+  select{min-height:44px}
+  .say input,select{font-size:16px}
+}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation:none !important;transition:none !important}
+}
+</style>
+</head>
+<body class="mode-clone" data-status="loading">
+
+<header>
+  <div class="brand">voice-clone-live</div>
+  <div class="seg" id="modes" role="group" aria-label="模式">
+    <button class="mode" data-mode="clone" aria-pressed="true">語音克隆</button>
+    <button class="mode" data-mode="rvc" aria-pressed="false">即時變聲</button>
+  </div>
+  <div class="backends" aria-label="後端狀態">
+    <span id="chip-stt" class="only-clone">Whisper</span>
+    <span id="chip-gsv" class="only-clone">GPT-SoVITS</span>
+    <span id="chip-rvc" class="only-rvc">RVC</span>
+  </div>
+  <button class="icon-btn" id="theme" aria-label="切換深色模式" title="切換深色模式">
+    <svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>
+    <svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+  </button>
+</header>
+
+<div class="layout">
+  <main class="main">
+    <div class="banner" id="ws-banner" role="alert" hidden><span class="ic" aria-hidden="true">!</span><span class="msg">跟 voice-clone-live 斷線了，正在重新連線…</span></div>
+    <div class="banner" id="cable-banner" role="alert" hidden><span class="ic" aria-hidden="true">!</span><span class="msg" id="cable-banner-text"></span><button class="btn" id="cable-setup">打開安裝檔</button><a class="btn" id="cable-dl" href="https://vb-audio.com/Cable/" target="_blank" rel="noopener">下載 VB-CABLE</a></div>
+    <div class="banner" id="notice" role="alert" hidden><span class="ic" aria-hidden="true">!</span><span class="msg" id="notice-text"></span><button class="btn" id="reconnect">重新連線</button></div>
+
+    <section class="card stage" aria-live="polite">
+      <div class="who-label">現在是</div>
+      <div class="name" id="who">…</div>
+      <div class="status" id="foot">準備中…</div>
+      <div class="meter" aria-hidden="true"><i id="meter"></i></div>
+
+      <div class="controls only-clone">
+        <button class="talk" id="talk">按住說話</button>
+        <button class="btn" id="cancel">停止播放</button>
+      </div>
+
+      <div class="only-rvc">
+        <div class="stats">
+          <div class="stat" id="s-infer"><div class="v"><b>–</b><small>ms</small></div><div class="k">每塊推論</div></div>
+          <div class="stat"><div class="v"><b id="s-budget">–</b><small>ms</small></div><div class="k">區塊長度</div></div>
+          <div class="stat"><div class="v"><b id="s-rtt">–</b><small>ms</small></div><div class="k">來回</div></div>
+        </div>
+      </div>
+      <p class="slow only-rvc" id="slow" hidden><span class="ic" aria-hidden="true">!</span>推論比區塊長，聲音會斷斷續續。把區塊長度調長</p>
+    </section>
+
+  </main>
+
+  <section class="card" id="log-card">
+      <h2>紀錄 <button class="btn-text" id="clear-log">清除</button></h2>
+      <p class="empty" id="log-empty">還沒有紀錄</p>
+      <div class="log" id="log"></div>
+      <form class="say only-clone" id="say-form">
+        <input id="say-text" placeholder="打字，用他的聲音唸出來" autocomplete="off" aria-label="要唸的文字">
+        <button class="btn btn-primary">唸出來</button>
+      </form>
+  </section>
+
+  <section class="card" id="friends-card">
+    <h2>聲音 <span class="acts"><small id="voice-count"></small><button class="btn-text" id="import">匯入</button></span></h2>
+    <div class="friends" id="friends"></div>
+    <div class="friends-empty" id="friends-empty" hidden>
+      <b>還沒有聲音</b>
+      <div class="row"><button class="btn btn-primary" id="import-empty">匯入聲音</button><button class="btn" data-open-folder>打開資料夾</button></div>
+    </div>
+    <div class="card-foot" id="friends-foot"><button class="btn-text" data-open-folder>打開聲音資料夾</button></div>
+    <input type="file" id="import-file" accept=".zip" multiple hidden>
+  </section>
+
+  <section class="card" id="settings-card">
+    <h2>設定</h2>
+
+    <div class="group" id="device-group">
+      <div class="field"><div class="hd"><label for="s-in">麥克風</label></div>
+        <select id="s-in" data-key="input_device" data-devices="inputs"></select>
+      </div>
+      <div class="field"><div class="hd"><label for="s-out">輸出</label><button class="btn-text" id="cable-test">測試</button></div>
+        <select id="s-out" data-key="output_device" data-devices="outputs"></select>
+        <div class="note" id="out-note" aria-live="polite"></div>
+        <div class="note">新插的裝置要重開程式才會出現</div>
+      </div>
+      <div class="field"><div class="hd"><label for="r-mainvol">輸出音量</label><output data-out="main_volume"></output></div>
+        <input id="r-mainvol" type="range" data-key="main_volume" min="0" max="2" step="0.05" data-scale="100" data-unit="%">
+        <div class="note">太大聲會自動壓住，不會爆音</div>
+      </div>
+    </div>
+
+    <div class="group" id="monitor-group">
+      <div class="switch"><span id="l-monitor">側音</span>
+        <button class="toggle" data-toggle="monitor" role="switch" aria-labelledby="l-monitor"></button>
+        <div class="note" id="monitor-note"></div>
+      </div>
+      <div class="field" id="f-mondev"><div class="hd"><label for="s-mon">側音裝置</label></div>
+        <select id="s-mon" data-key="monitor_device" data-devices="monitor"></select>
+      </div>
+      <div class="field" id="f-monvol"><div class="hd"><label for="r-monvol">側音音量</label><output data-out="monitor_volume"></output></div>
+        <input id="r-monvol" type="range" data-key="monitor_volume" min="0" max="1" step="0.05" data-scale="100" data-unit="%">
+      </div>
+    </div>
+
+    <div class="set only-clone">
+      <div class="group">
+        <div class="field"><div class="hd"><label for="s-lang">語言</label></div>
+          <select id="s-lang" data-key="language">
+            <option value="zh">中文（可夾英文）</option>
+            <option value="en">英文</option>
+            <option value="ja">日文（可夾英文）</option>
+            <option value="ko">韓文</option>
+            <option value="yue">粵語</option>
+            <option value="auto">自動偵測</option>
+          </select>
+          <div class="note" id="lang-note"></div>
+        </div>
+        <div class="field"><div class="hd">啟動模式</div>
+          <div class="seg" data-key="segmenter_mode"><button data-v="ptt">按住說話</button><button data-v="vad">自動偵測</button></div>
+        </div>
+        <div class="field" id="f-vad"><div class="hd"><label for="r-vad">停頓間隔</label><output data-out="vad_silence_ms"></output></div>
+          <input id="r-vad" type="range" data-key="vad_silence_ms" min="200" max="1200" step="50" data-unit="ms">
+        </div>
+        <div class="switch"><span id="l-rewrite">用 AI 把句子整理通順</span>
+          <button class="toggle" data-toggle="rewrite" role="switch" aria-labelledby="l-rewrite"></button>
+          <div class="note" id="rewrite-note"></div>
+        </div>
+        <div class="field"><div class="hd"><label for="r-speed">語速</label><output data-out="speed_factor"></output></div>
+          <input id="r-speed" type="range" data-key="speed_factor" min="0.6" max="1.6" step="0.05" data-unit="倍">
+        </div>
+      </div>
+      <details class="more">
+        <summary>進階</summary>
+        <div class="group">
+          <div class="field"><div class="hd"><label for="s-stream">串流</label></div>
+            <select id="s-stream" data-key="streaming_mode" data-int>
+              <option value="3">最快出聲，音質稍差</option>
+              <option value="2">平衡</option>
+              <option value="0">不串流，最穩但最慢</option>
+            </select>
+          </div>
+          <div class="field"><div class="hd"><label for="r-chunk">第一段音訊大小</label><output data-out="min_chunk_length"></output></div>
+            <input id="r-chunk" type="range" data-key="min_chunk_length" min="4" max="48" step="2">
+            <div class="note">越小越快出聲，太小會聽到接縫</div>
+          </div>
+        </div>
+      </details>
+    </div>
+
+    <div class="set only-rvc">
+      <div class="group">
+        <h3 id="voice-group"></h3>
+        <div class="field"><div class="hd"><label for="r-pitch">音高</label><output data-out="pitch"></output></div>
+          <input id="r-pitch" type="range" data-key="pitch" min="-24" max="24" step="1" data-unit="半音" data-signed>
+          <div class="note">男聲變女聲約 +12，女變男約 −12</div>
+        </div>
+        <div class="field"><div class="hd"><label for="r-formant">共振峰</label><output data-out="formant"></output></div>
+          <input id="r-formant" type="range" data-key="formant" min="-5" max="5" step="0.5" data-signed>
+          <div class="note">聲音聽起來的體型大小</div>
+        </div>
+        <div class="field" id="f-index"><div class="hd"><label for="r-index">索引比例</label><output data-out="index_rate"></output></div>
+          <input id="r-index" type="range" data-key="index_rate" min="0" max="1" step="0.05">
+          <div class="note" id="index-note"></div>
+        </div>
+      </div>
+      <div class="group">
+        <div class="field"><div class="hd"><label for="r-th">靜音門檻</label><output data-out="threshold"></output></div>
+          <input id="r-th" type="range" data-key="threshold" min="-60" max="-20" step="1" data-unit="dB">
+          <div class="note">調高可濾掉鍵盤聲，−60 是關閉</div>
+        </div>
+      </div>
+      <details class="more">
+        <summary>進階</summary>
+        <div class="group">
+          <div class="field"><div class="hd"><label for="s-f0">音高偵測</label></div>
+            <select id="s-f0" data-key="f0method"><option value="rmvpe">rmvpe，最準</option><option value="fcpe">fcpe，比較快</option><option value="pm">pm，最快但粗糙</option></select>
+          </div>
+          <div class="field"><div class="hd"><label for="r-rms">音量跟隨</label><output data-out="rms_mix_rate"></output></div>
+            <input id="r-rms" type="range" data-key="rms_mix_rate" min="0" max="1" step="0.05">
+            <div class="note">0 跟著你的音量，1 用模型的音量</div>
+          </div>
+          <div class="field"><div class="hd"><label for="r-block">區塊長度</label><output data-out="block_time"></output></div>
+            <input id="r-block" type="range" data-key="block_time" min="0.1" max="0.6" step="0.05" data-unit="秒">
+            <div class="note">越短延遲越低，但顯卡要跟得上</div>
+          </div>
+        </div>
+      </details>
+    </div>
+
+    <details class="more">
+      <summary>快捷鍵</summary>
+      <div class="keys" id="keys"></div>
+    </details>
+  </section>
+</div>
+<div id="toasts"></div>
+<div class="menu" id="menu" role="menu" hidden>
+  <button role="menuitem" data-act="export">匯出</button>
+  <button role="menuitem" class="danger" data-act="delete">刪除</button>
+</div>
+<dialog id="confirm">
+  <h3 id="confirm-title"></h3>
+  <p id="confirm-body"></p>
+  <div class="row"><button class="btn" value="cancel" id="confirm-no">取消</button><button class="btn btn-danger-solid" id="confirm-yes"></button></div>
+</dialog>
+<div class="drop" aria-hidden="true"><div>放開就匯入聲音</div></div>
+
+<script>
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+let S = null, ws = null, dragging = null, lastVoice = null, lastSpoken = null;
+const groups = new Map();   // seq → 一句話的紀錄區塊
+
+const BACK = {ready:"ready", connected:"ready", loading:"busy", connecting:"busy", starting:"busy", down:"bad", error:"bad"};
+const BACK_TXT = {ready:"已就緒", connected:"已連線", loading:"載入中", connecting:"連線中", starting:"啟動中", down:"沒有連上", error:"載入失敗"};
+const KEYNAME = {toggle_mode:"切換模式", next_voice:"換下一位", cancel:"停止播放", toggle_rewrite:"AI 整理句子開關"};
+
+// ---------- 小工具 ----------
+function api(path, body){
+  return fetch(path, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body||{})})
+    .then(r => r.json()).then(j => { if(!j.ok) toast(j.error || "沒有成功，再試一次", {error:true}); return j; })
+    .catch(() => toast("連不到 voice-clone-live，確認程式還開著", {error:true}));
+}
+function esc(s){ return String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+const cur = () => S && S.voices.find(v => v.key === S.voice);
+
+// 提示條：一般 3 秒、帶動作 8 秒（滑鼠移上暫停）、錯誤不自動消失
+function toast(msg, {error=false, action=null, sticky=false} = {}){
+  const box = $("#toasts");
+  if(error) for(const t of box.children) if(t.dataset.msg === msg) return () => {};
+  const t = document.createElement("div");
+  t.className = "toast" + (error ? " bad" : "");
+  t.dataset.msg = msg;
+  t.setAttribute("role", error ? "alert" : "status");
+  t.innerHTML = (error ? '<span class="ic" aria-hidden="true">!</span>' : "") + `<span class="msg">${esc(msg)}</span>`;
+  const close = () => { t.classList.remove("show"); setTimeout(() => t.remove(), 200); };
+  if(action){ const b = document.createElement("button"); b.className = "t-act"; b.textContent = action.label; b.onclick = () => { action.fn(); close(); }; t.append(b); }
+  if(error){ const b = document.createElement("button"); b.className = "t-x"; b.setAttribute("aria-label", "關閉"); b.textContent = "×"; b.onclick = close; t.append(b); box.prepend(t); }
+  else box.append(t);
+  requestAnimationFrame(() => t.classList.add("show"));
+  if(!error && !sticky){
+    let left = action ? 8000 : 3000, start = 0, timer = 0;
+    const run = () => { start = Date.now(); timer = setTimeout(close, left); };
+    t.addEventListener("pointerenter", () => { clearTimeout(timer); left -= Date.now() - start; });
+    t.addEventListener("pointerleave", run);
+    run();
+  }
+  return close;
+}
+
+// 確認框：回傳 Promise<boolean>
+function confirmBox(title, body, yes){
+  const d = $("#confirm");
+  $("#confirm-title").textContent = title;
+  $("#confirm-body").textContent = body;
+  $("#confirm-yes").textContent = yes;
+  return new Promise(resolve => {
+    const done = v => { d.close(); $("#confirm-yes").onclick = $("#confirm-no").onclick = null; resolve(v); };
+    $("#confirm-yes").onclick = () => done(true);
+    $("#confirm-no").onclick = () => done(false);
+    d.oncancel = e => { e.preventDefault(); done(false); };
+    d.showModal();
+    $("#confirm-no").focus();
+  });
+}
+
+// ---------- 深淺色 ----------
+$("#theme").onclick = () => {
+  const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  document.documentElement.dataset.theme = next;
+  try{ localStorage.setItem("vcl-theme", next); }catch(e){}
+};
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", e => {
+  try{ if(localStorage.getItem("vcl-theme")) return; }catch(_){}
+  document.documentElement.dataset.theme = e.matches ? "dark" : "light";
+});
+
+// ---------- 渲染 ----------
+function render(){
+  if(!S) return;
+  const mode = S.mode || "clone";
+  document.body.classList.toggle("mode-clone", mode === "clone");
+  document.body.classList.toggle("mode-rvc", mode === "rvc");
+  $$(".mode").forEach(b => b.setAttribute("aria-pressed", b.dataset.mode === mode));
+  const chip = (id, st) => { const el = $(id); el.classList.remove("ready", "busy", "bad"); if(BACK[st]) el.classList.add(BACK[st]); el.title = BACK_TXT[st] || st || ""; };
+  chip("#chip-stt", S.backends.stt); chip("#chip-gsv", S.backends.gsv); chip("#chip-rvc", S.backends.rvc);
+
+  // 名字
+  const v = cur();
+  $("#who").textContent = v ? v.name : "還沒有人";
+  if(lastVoice && v && lastVoice !== v.key){ const n = $("#who"); n.classList.remove("swap"); void n.offsetWidth; n.classList.add("swap"); }
+  lastVoice = v && v.key;
+  setStatus(S.status);
+
+  // 朋友
+  const problems = S.voice_problems || [];
+  $("#voice-count").textContent = S.voices.length ? S.voices.length + " 位" : "";
+  const moreBtn = (key, name) => `<button class="row-more" data-key="${esc(key)}" data-name="${esc(name)}" aria-haspopup="menu" aria-expanded="false" aria-label="${esc(name)}的更多動作">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button>`;
+  $("#friends").innerHTML = S.voices.map(f => {
+    const ok = mode === "rvc" ? f.rvc : f.gsv;
+    const sub = !ok ? (mode === "rvc" ? "沒有變聲模型" : "沒有參考音檔") : (mode === "rvc" && !f.rvc_index ? "沒有索引檔" : "");
+    const why = mode === "rvc"
+      ? `${f.name}還不能即時變聲：把 .pth 放進 voices\\${f.key}\\rvc\\`
+      : `${f.name}還不能語音克隆：在 voices\\${f.key}\\ 放 ref.wav 和 ref.txt`;
+    return `<div class="frow"><button class="friend" data-key="${esc(f.key)}" aria-pressed="${f.key === S.voice}" ${ok ? "" : `aria-disabled="true" data-why="${esc(why)}"`}>
+      <span class="nm">${esc(f.name)}</span>${f.hotkey ? `<kbd title="快捷鍵">${esc(f.hotkey.toUpperCase())}</kbd>` : "<span></span>"}<span class="sub">${sub}</span></button>${moreBtn(f.key, f.name)}</div>`;
+  }).join("") + problems.map(p => {
+    const isZip = /\.zip$/i.test(p.key);
+    return `<div class="frow bad"><span class="nm">${esc(p.key)}</span><span class="why"><span class="ic" aria-hidden="true">!</span><span>${esc(p.text)}</span></span>${isZip ? "" : moreBtn(p.key, p.key)}</div>`;
+  }).join("");
+  if(menuFor){   // 名單重畫了：選單接回同一位朋友的新按鈕，朋友不見了就關掉
+    const nb = [...$$("#friends .row-more")].find(b => b.dataset.key === menuFor.dataset.key);
+    if(nb){ menuFor = nb; nb.setAttribute("aria-expanded", "true"); } else closeMenu();
+  }
+  const none = !S.voices.length && !problems.length;
+  $("#friends-empty").hidden = !none;
+  $("#friends-foot").hidden = none;
+
+  // 設定
+  const st = S.settings;
+  fillDevices(st);
+  $$("[data-key]").forEach(el => {
+    const k = el.dataset.key; if(!(k in st) || el === dragging) return;
+    if(el.classList.contains("seg")) el.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", b.dataset.v === st[k]));
+    else el.value = st[k];
+  });
+  Object.keys(st).forEach(k => fmtOut(k, st[k]));
+  $$("[data-toggle]").forEach(t => t.setAttribute("aria-checked", !!st[t.dataset.toggle]));
+  const rw = $('[data-toggle="rewrite"]');
+  rw.disabled = st.rewrite_available === false;
+  const rn = $("#rewrite-note");
+  rn.className = "note" + (st.rewrite_error && !st.rewrite_checking ? " err-line" : "");
+  rn.innerHTML = rw.disabled ? "要先在 config.yaml 把 rewrite.enabled 設成 true 再重開"
+    : st.rewrite_checking ? "正在確認 Ollama，第一次要載入模型會等比較久…"
+    : st.rewrite_error ? `<span class="ic" aria-hidden="true">!</span><span>${esc(st.rewrite_error)}</span>`
+    : "";
+  $("#f-monvol").hidden = $("#f-mondev").hidden = !st.monitor;
+  $("#lang-note").textContent = st.language === "auto" ? "短句容易認錯語言，固定選一種比較準" : "";
+  $("#monitor-note").textContent = st.monitor ? "用耳機聽，喇叭會讓麥克風收到形成迴音" : "";
+  const vad = st.segmenter_mode === "vad";
+  $("#f-vad").hidden = !vad;
+  $("#talk").hidden = vad;
+  $("#voice-group").textContent = v ? `${v.name}的聲音` : "";
+  $("#voice-group").parentElement.hidden = !v;
+  const idxOk = v && v.rvc_index;
+  $("#r-index").disabled = !idxOk;
+  $("#f-index").classList.toggle("dim", !idxOk);
+  $("#index-note").textContent = idxOk ? "越高越像他，但咬字可能變糊" : "沒有 added 開頭的 .index 檔，這項不會生效";
+
+  // 快捷鍵（朋友各自的快捷鍵寫在朋友名單裡，這裡不重複）
+  const hk = S.hotkeys || {};
+  $("#keys").innerHTML = (mode === "clone" && !vad ? `<kbd>${esc((st.ptt_key || "").toUpperCase())}</kbd><span>按住說話</span>` : "")
+    + Object.entries(KEYNAME).filter(([k]) => hk[k]).map(([k, n]) => `<kbd>${esc(hk[k].toUpperCase())}</kbd><span>${n}</span>`).join("");
+
+  const ri = S.rvc_info || {};
+  if(ri.block_time) $("#s-budget").textContent = Math.round(ri.block_time * 1000);
+  if(ri.f0methods) $$("#s-f0 option").forEach(o => { o.disabled = !ri.f0methods.includes(o.value); });   // 舊版 RVC 沒有 fcpe
+  if(S.rvc_stats && S.rvc_stats.infer_ms) rvcStats(S.rvc_stats);
+  notice();
+  cableUI();
+  updateEmpty();
+}
+
+// ---------- 裝置清單 ----------
+let DEV = {inputs:[], outputs:[]};
+fetch("/api/devices").then(r => r.json()).then(d => { DEV = d; if(S) render(); }).catch(() => {});
+function fillDevices(st){
+  const lists = {
+    inputs:  {first:["", "系統預設"], items:DEV.inputs.filter(d => !d.cable), cur:st.input_device},
+    outputs: {first:["auto", "自動找 VB-Cable"], items:DEV.outputs, cur:st.output_device},
+    monitor: {first:["default", "系統預設的播放裝置"], items:DEV.outputs.filter(d => !d.cable), cur:st.monitor_device},
+  };
+  $$("select[data-devices]").forEach(el => {
+    const L = lists[el.dataset.devices];
+    const names = L.items.map(d => d.name);
+    const missing = L.cur && L.cur !== L.first[0] && !names.includes(L.cur) ? [L.cur] : [];
+    const html = `<option value="${esc(L.first[0])}">${esc(L.first[1])}</option>`
+      + names.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join("")
+      + missing.map(n => `<option value="${esc(n)}">${esc(n)}（找不到）</option>`).join("");
+    if(el.dataset.sig !== html){ el.innerHTML = html; el.dataset.sig = html; }   // 沒變就不重建，下拉選單開著時才不會被關掉
+  });
+}
+
+function fmtOut(k, val){
+  const o = $(`[data-out="${k}"]`); if(!o || val === undefined) return;
+  const inp = $(`input[data-key="${k}"]`); const unit = inp?.dataset.unit || "";
+  if(inp?.dataset.scale) val = Math.round(+val * +inp.dataset.scale);
+  let s = Number.isInteger(+val) ? String(+val) : (+val).toFixed(2).replace(/0$/, "");
+  if(inp?.hasAttribute("data-signed") && +val > 0) s = "+" + s;
+  if(+val < 0) s = s.replace("-", "−");
+  o.innerHTML = `<b>${esc(s)}</b>${unit ? `<small>${esc(unit)}</small>` : ""}`;
+}
+
+function setStatus(st){
+  if(!st) return;
+  if(S) S.status = st;
+  document.body.dataset.status = st;
+  const v = cur(), name = v ? v.name : "他", seg = S && S.settings.segmenter_mode;
+  if(S && !v && st !== "loading" && st !== "error"){ $("#foot").textContent = "先在「聲音」匯入一位朋友的聲音"; return; }
+  const key = S ? S.settings.ptt_key : "caps lock";
+  $("#foot").textContent = {
+    idle: seg === "vad" ? "直接講話，停頓一下就會送出" : `按住 ${key} 或下面的按鈕說話`,
+    recording: "錄音中，放開就送出",
+    transcribing: "聽你剛剛說了什麼…",
+    speaking: `正在用${name}的聲音說話`,
+    converting: `你現在講話就是${name}的聲音`,
+    loading: "準備中…",
+    error: "沒辦法使用，看上面的說明",
+  }[st] || st;
+}
+
+function cableUI(){
+  const c = S.cable || {}, t = c.test || {};
+  const missing = c.installed === false;
+  $("#cable-banner").hidden = !missing;
+  $("#cable-banner-text").textContent = c.bundled
+    ? "還沒安裝 VB-CABLE，Discord 收不到你的聲音。按「打開安裝檔」，對 VBCABLE_Setup_x64.exe 按右鍵「以系統管理員身分執行」，裝完重新開機。"
+    : "還沒安裝 VB-CABLE，Discord 收不到你的聲音。按「下載 VB-CABLE」，解壓後對 VBCABLE_Setup_x64.exe 按右鍵「以系統管理員身分執行」，裝完重新開機。";
+  $("#cable-setup").hidden = !c.bundled;
+  $("#cable-dl").hidden = !!c.bundled;
+  const btn = $("#cable-test");
+  btn.disabled = missing || t.state === "running";
+  btn.textContent = t.state === "running" ? "測試中…" : "測試";
+  const n = $("#out-note");
+  const bad = (msg) => { n.className = "note err-line"; n.innerHTML = `<span class="ic" aria-hidden="true">!</span><span>${esc(msg)}</span>`; };
+  n.className = "note";
+  if(missing) n.textContent = "";
+  else if(t.state === "running") n.textContent = "正在播放測試音，開著側音的話你會聽到嗶一聲";
+  else if(t.state === "fail") bad(t.text);
+  else if(c.output_is_cable === false) bad("這個裝置不會送到 Discord。選 CABLE Input，或「自動找 VB-Cable」");
+  else if(t.state === "ok") n.textContent = t.text;
+  else n.textContent = "";
+}
+
+function notice(){
+  let msg = "";
+  const b = S.backends;
+  if(S.mode === "clone"){
+    if(b.gsv === "down") msg = "連不到 GPT-SoVITS。先執行 scripts\\start_tts_server.bat，看到 Uvicorn running 後按重新連線。";
+    else if(b.stt === "error") msg = "Whisper 載入失敗，錯誤訊息在終端機視窗裡。";
+    else if(S.voices.length && !S.voices.some(v => v.gsv)) msg = "還沒有朋友可以語音克隆。匯入有 ref.wav 的聲音包，或改用即時變聲。";
+  } else if(S.mode === "rvc"){
+    if(b.rvc === "down") msg = "連不到 RVC。先執行 scripts\\start_rvc_server.bat，看到「RVC 橋接伺服器就緒」後按重新連線。";
+    else if(b.rvc === "error") msg = "RVC 模型載入失敗，錯誤訊息在 RVC 伺服器的視窗裡。";
+    else if(S.voices.length && !S.voices.some(v => v.rvc)) msg = "還沒有朋友可以即時變聲。匯入有 rvc 模型的聲音包，或改用語音克隆。";
+  }
+  $("#notice-text").textContent = msg;
+  $("#notice").hidden = !msg;
+}
+
+function rvcStats(s){
+  const over = s.infer_ms > s.budget_ms * 0.9;
+  $("#s-infer b").textContent = Math.round(s.infer_ms);
+  $("#s-infer").classList.toggle("over", over);
+  $("#slow").hidden = !over;
+  $("#s-budget").textContent = Math.round(s.budget_ms);
+  $("#s-rtt").textContent = s.rtt_ms ? Math.round(s.rtt_ms) : "–";
+}
+
+// ---------- 紀錄：同一句話的辨識、整理、出聲放在同一塊 ----------
+function addLog(e, scroll = true){
+  const box = $("#log");
+  const stick = scroll && box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  const text = esc(e.text || "");
+  if(["you", "rewrite", "speak"].includes(e.kind) && e.seq != null){
+    let g = groups.get(e.seq);
+    if(!g){ g = document.createElement("div"); g.className = "utt"; g.dataset.seq = e.seq; box.append(g); groups.set(e.seq, g); }
+    const p = document.createElement(e.kind === "speak" ? "div" : "p");
+    if(e.kind === "you"){ p.className = "said"; p.innerHTML = (e.typed ? '<span class="tag">打字</span>' : "") + text; }
+    else if(e.kind === "rewrite"){ p.className = "rew"; p.innerHTML = `<span class="tag">整理後</span>${text}`; }
+    else {
+      const l = e.latency || {}, parts = [];
+      if(l.stt) parts.push(`辨識 ${l.stt.toFixed(2)}`);
+      if(l.rewrite) parts.push(`整理 ${l.rewrite.toFixed(2)}`);
+      if(l.tts_first) parts.push(`合成 ${l.tts_first.toFixed(2)}`);
+      const who = e.voice && e.voice !== lastSpoken ? `<span class="who">${esc(e.voice)}</span>　` : "";
+      lastSpoken = e.voice || lastSpoken;
+      p.className = "lat";
+      p.innerHTML = `<span>${who}${parts.join("、")}</span><span><b>${(l.total_first ?? 0).toFixed(2)}</b><span class="unit">秒出聲</span></span>`;
+    }
+    g.append(p);
+  } else {
+    const d = document.createElement("div");
+    if(e.kind === "error"){ d.className = "err-line"; d.innerHTML = `<span class="ic" aria-hidden="true">!</span><span>${text}</span>`; }
+    else { d.className = "note-line"; d.innerHTML = text; }
+    box.append(d);
+  }
+  while(box.children.length > 200){ const old = box.firstElementChild; groups.delete(+old.dataset.seq); groups.delete(old.dataset.seq); old.remove(); }
+  if(stick) box.scrollTop = box.scrollHeight;
+  updateEmpty();
+}
+function updateEmpty(){
+  const rvc = document.body.classList.contains("mode-rvc");
+  const any = $("#log").querySelector(rvc ? ":scope > :not(.utt)" : ":scope > *");
+  $("#log-empty").hidden = !!any;
+  $("#clear-log").hidden = !$("#log").children.length;
+}
+$("#clear-log").onclick = () => {
+  const box = $("#log"), saved = [...box.children], savedGroups = new Map(groups);
+  box.replaceChildren(); groups.clear(); updateEmpty();
+  toast("已清除紀錄", {action:{label:"復原", fn:() => {
+    box.prepend(...saved);
+    savedGroups.forEach((g, k) => { if(!groups.has(k)) groups.set(k, g); });
+    updateEmpty();
+  }}});
+};
+
+// ---------- WebSocket ----------
+function connect(){
+  ws = new WebSocket(`ws://${location.host}/ws`);
+  ws.onopen = () => $("#ws-banner").hidden = true;
+  ws.onclose = () => { $("#ws-banner").hidden = false; setTimeout(connect, 1200); };
+  ws.onmessage = m => {
+    const e = JSON.parse(m.data);
+    if(e.type === "state"){
+      const first = !S; S = e; render();
+      if(first){ (e.logs || []).forEach(x => addLog(x, false)); $("#log").scrollTop = 1e9; }
+    } else if(e.type === "level"){
+      $("#meter").style.width = (e.in * 100).toFixed(1) + "%";
+    } else if(e.type === "status") setStatus(e.status);
+    else if(e.type === "log") addLog(e);
+    else if(e.type === "rvc_stats"){ if(S) S.rvc_stats = e; rvcStats(e); }
+  };
+}
+
+// ---------- 操作 ----------
+$$(".mode").forEach(b => b.onclick = () => api("/api/mode", {mode:b.dataset.mode}));
+$("#friends").onclick = e => {
+  const m = e.target.closest(".row-more"); if(m){ openMenu(m); return; }
+  const f = e.target.closest(".friend"); if(!f) return;
+  if(f.getAttribute("aria-disabled") === "true") toast(f.dataset.why); else api("/api/voice", {key:f.dataset.key});
+};
+
+// ---------- 聲音包：匯入、匯出、刪除 ----------
+async function importFile(file, replace = false){
+  if(!/\.zip$/i.test(file.name)){ toast(`${file.name} 不是 .zip 檔`, {error:true}); return; }
+  const close = toast(`匯入 ${file.name} 中…`, {sticky:true});
+  let r, j;
+  try{
+    r = await fetch(`/api/voices/import?name=${encodeURIComponent(file.name)}&replace=${replace}`, {method:"POST", body:file});
+    j = await r.json();
+  }catch(_){ close(); toast("連不到 voice-clone-live，確認程式還開著", {error:true}); return; }
+  close();
+  if(j.ok){ toast(`已匯入 ${S?.voices.find(v => v.key === j.key)?.name || j.key}`); return; }
+  if(r.status === 409){
+    const name = S?.voices.find(v => v.key === j.exists)?.name || j.exists;
+    if(await confirmBox(`取代 ${name}？`, `現有的 ${name} 會換成 ${file.name} 裡的版本，舊的移到 data\\trash。`, "取代")) importFile(file, true);
+    return;
+  }
+  toast(j.error || "匯入失敗", {error:true});
+}
+const pick = $("#import-file");
+$("#import").onclick = $("#import-empty").onclick = () => pick.click();
+pick.onchange = () => { [...pick.files].forEach(f => importFile(f)); pick.value = ""; };
+$$("[data-open-folder]").forEach(b => b.onclick = () => api("/api/voices/open-folder"));
+
+// 整頁都可以拖放 .zip
+let dragDepth = 0;
+const hasFiles = e => [...(e.dataTransfer?.types || [])].includes("Files");
+addEventListener("dragenter", e => { if(!hasFiles(e)) return; e.preventDefault(); dragDepth++; document.body.classList.add("dragging"); });
+addEventListener("dragover", e => { if(hasFiles(e)) e.preventDefault(); });
+addEventListener("dragleave", e => { if(!hasFiles(e)) return; if(--dragDepth <= 0){ dragDepth = 0; document.body.classList.remove("dragging"); } });
+addEventListener("drop", e => {
+  if(!hasFiles(e)) return;
+  e.preventDefault(); dragDepth = 0; document.body.classList.remove("dragging");
+  [...e.dataTransfer.files].forEach(f => importFile(f));
+});
+
+// 每列的「⋯」選單
+const menu = $("#menu"); let menuFor = null;
+function openMenu(btn){
+  if(menuFor === btn){ closeMenu(); return; }
+  closeMenu();
+  menuFor = btn; btn.setAttribute("aria-expanded", "true");
+  const isVoice = S.voices.some(v => v.key === btn.dataset.key);
+  menu.querySelector('[data-act="export"]').hidden = !isVoice;
+  menu.hidden = false;
+  const r = btn.getBoundingClientRect(), mw = menu.offsetWidth, mh = menu.offsetHeight;
+  menu.style.left = Math.max(8, Math.min(r.right - mw, innerWidth - mw - 8)) + "px";
+  menu.style.top = (r.bottom + 4 + mh > innerHeight ? r.top - mh - 4 : r.bottom + 4) + "px";
+  menu.querySelector("button:not([hidden])").focus();
+}
+function closeMenu(){
+  if(menuFor){ menuFor.setAttribute("aria-expanded", "false"); }
+  menu.hidden = true; menuFor = null;
+}
+addEventListener("pointerdown", e => { if(menuFor && !menu.contains(e.target) && !menuFor.contains(e.target)) closeMenu(); });
+addEventListener("keydown", e => { if(e.key === "Escape" && menuFor){ const b = menuFor; closeMenu(); b.focus(); } });
+addEventListener("scroll", closeMenu, true);
+menu.onclick = async e => {
+  const act = e.target.closest("button")?.dataset.act; if(!act || !menuFor) return;
+  const key = menuFor.dataset.key, name = menuFor.dataset.name;
+  closeMenu();
+  if(act === "export"){
+    toast(`正在準備 ${name} 的聲音包…`);
+    const a = document.createElement("a"); a.href = `/api/voices/${encodeURIComponent(key)}/export`; a.download = `${key}.zip`; a.click();
+  } else if(act === "delete"){
+    const j = await api(`/api/voices/${encodeURIComponent(key)}/delete`);
+    if(j?.ok) toast(`已刪除 ${name}`, {action:{label:"復原", fn:() => api("/api/voices/restore", {trash:j.trash})}});
+  }
+};
+$("#cancel").onclick = () => api("/api/cancel");
+$("#reconnect").onclick = () => api("/api/reconnect");
+$("#cable-test").onclick = () => api("/api/cable-test");
+$("#cable-setup").onclick = () => api("/api/cable-setup");
+$("#say-form").onsubmit = e => { e.preventDefault(); const t = $("#say-text").value.trim(); if(t){ api("/api/say", {text:t}); $("#say-text").value = ""; } };
+
+// 按住說話：滑鼠、觸控、鍵盤空白鍵（按鈕有焦點時）都可以
+const talk = $("#talk"); let held = false;
+const press = v => { if(held === v) return; held = v; talk.classList.toggle("held", v); talk.textContent = v ? "放開送出" : "按住說話"; api("/api/ptt", {down:v}); };
+talk.addEventListener("pointerdown", e => { e.preventDefault(); talk.setPointerCapture(e.pointerId); press(true); });
+["pointerup", "pointercancel", "lostpointercapture"].forEach(t => talk.addEventListener(t, () => press(false)));
+talk.addEventListener("keydown", e => { if((e.key === " " || e.key === "Enter") && !e.repeat){ e.preventDefault(); press(true); } });
+talk.addEventListener("keyup", e => { if(e.key === " " || e.key === "Enter") press(false); });
+window.addEventListener("blur", () => press(false));
+
+// 設定：拖曳時即時顯示數值，停手 250ms 後送出
+const timers = {};
+function send(k, v){ clearTimeout(timers[k]); timers[k] = setTimeout(() => api("/api/settings", {[k]:v}), 250); }
+$$("input[type=range][data-key]").forEach(el => {
+  el.addEventListener("pointerdown", () => dragging = el);
+  el.addEventListener("pointerup", () => dragging = null);
+  el.addEventListener("input", () => { const v = +el.value; fmtOut(el.dataset.key, v); send(el.dataset.key, v); });
+});
+$$("select[data-key]").forEach(el => el.onchange = () =>
+  api("/api/settings", {[el.dataset.key]: el.hasAttribute("data-int") ? +el.value : el.value})
+    .then(j => { if(!j?.ok) render(); }));   // 失敗（例如裝置被獨佔）就把選單改回原本的值
+$$(".seg[data-key]").forEach(el => el.onclick = e => { const b = e.target.closest("button"); if(b) api("/api/settings", {[el.dataset.key]: b.dataset.v}); });
+$$("[data-toggle]").forEach(t => t.onclick = () => api("/api/settings", {[t.dataset.toggle]: t.getAttribute("aria-checked") !== "true"}));
+
+connect();
+</script>
+</body>
+</html>

@@ -1,0 +1,29 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+out*.wav
+# 可攜執行環境與模型（體積大，用 scripts\ 裡的腳本產生）
+runtime/
+engines/
+models/
+dist/
+# VB-CABLE 官方套件（原封不動解壓，打包時一起帶）
+drivers/
+logs/
+data/
+# 朋友的聲音素材不要進版控
+voices/*
+*.ckpt
+*.pth
+*.index
+# 打包產物、聲音包
+*.7z
+/*.zip
+# 編輯器、系統、Claude Code 本機設定
+.vscode/
+.idea/
+.claude/settings.local.json
+Thumbs.db
+desktop.ini
+*.log
