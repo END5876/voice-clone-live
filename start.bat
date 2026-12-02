@@ -8,5 +8,7 @@ if exist runtime\python.exe (
 ) else (
     echo 找不到 Python 環境。
     echo 如果是別人給你的打包版，請重新解壓整包，確認有 runtime 資料夾。
+    pause
 )
-pause
+rem 正常結束（含「已經開著了」）不停；出錯才停下來讓使用者看到原因
+if errorlevel 1 pause

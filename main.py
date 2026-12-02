@@ -59,6 +59,13 @@ def main():
     cfg = Config.load(args.config)
     if args.port:
         cfg.app.web_port = args.port
+    url = f"http://{cfg.app.web_host}:{cfg.app.web_port}"
+    if _already_running(url):
+        # 再點一次捷徑：不要開第二份（連接埠被佔用會失敗），打開原本那份的網頁就好
+        print(f"voice-clone-live 已經開著了，打開 {url}")
+        if not args.no_browser:
+            webbrowser.open(url)
+        return
 
     voices = VoiceBank(cfg.voices.dir, args.voice or cfg.voices.default, overrides_path="data/overrides.json",
                        trash_dir="data/trash")
@@ -140,7 +147,6 @@ def main():
     hotkeys.register()
     ctrl.on_voices_changed = hotkeys.register_voices
 
-    url = f"http://{cfg.app.web_host}:{cfg.app.web_port}"
     print("\n" + "=" * 60)
     print(f"  介面：{url}")
     print("  Discord 的輸入裝置請選「CABLE Output」（A/B 版是 CABLE-A Output）")
@@ -157,6 +163,18 @@ def main():
         ctrl.rvc.close()
         for eng in engines.values():
             eng.stop()
+
+
+def _already_running(url: str) -> bool:
+    """這個連接埠上是不是已經有一份 voice-clone-live 在跑（不是別的程式佔用）。"""
+    import json
+    import urllib.request
+    try:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))   # 本機不走系統 proxy
+        with opener.open(url + "/api/state", timeout=1.5) as r:
+            return json.loads(r.read()).get("type") == "state"
+    except Exception:  # noqa: BLE001 — 連不上、不是我們的程式都算沒有
+        return False
 
 
 class Hotkeys:

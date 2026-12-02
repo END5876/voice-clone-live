@@ -52,6 +52,9 @@ class Controller:
         self.cable_installed: bool | None = None    # main.py 啟動時查；None = 不知道（測試環境）
         self.cable_test = {"state": "", "text": ""} # 「測試」按鈕：running / ok / fail
         self.cable_probe = None                     # 測試時換成假的；None = audio_io.cable_loopback
+        self.setup_done = False                     # 第一次使用的設定引導做完了沒（存在 prefs.json）
+        self.preview_factory = None                 # 「試一句」的播放裝置；None = player.OneOff，測試時換成假的
+        self._preview_out = None
         self.backends = {"stt": "unloaded", "gsv": "unknown", "rvc": "unknown"}
         self.logs: collections.deque[dict] = collections.deque(maxlen=150)
         self.rvc_stats: dict = {}
@@ -101,6 +104,7 @@ class Controller:
             "type": "state",
             "mode": self.mode,
             "status": self.status,
+            "setup_done": self.setup_done,
             "voice": self.voices.current_key,
             "voices": [x.summary() for x in self.voices.voices.values()],
             "voice_problems": [{"key": k, "text": t} for k, t in self.voices.problems.items()],
@@ -143,6 +147,7 @@ class Controller:
                 "installed": self.cable_installed,
                 "bundled": self._cable_bundled(),
                 "output_is_cable": self._output_is_cable(),
+                "discord_label": self._discord_label(),
                 "test": dict(self.cable_test),
             },
             "hotkeys": c.hotkeys.model_dump(),
@@ -466,6 +471,48 @@ class Controller:
             raise ValueError(f"{cur.name if cur else '目前沒有選聲音，'}沒有語音克隆素材")
         self.pipeline.say(text)
 
+    # ================= 第一次使用的設定引導 =================
+    def set_setup_done(self, done: bool):
+        self.setup_done = bool(done)
+        self._save_prefs()
+        self.push_state()
+
+    def preview(self, text: str, device: str | None = None):
+        """「試一句」：用目前的聲音唸一句，播到使用者選的裝置（不送 Discord）。播完推 {"type": "preview"}。"""
+        text = (text or "").strip()
+        if not text:
+            raise ValueError("請輸入要唸的句子")
+        if self.mode != "clone" or self.pipeline is None:
+            raise ValueError("語音克隆還在載入，等一下再試")
+        cur = self.voices.current
+        if not cur or not cur.has_gsv:
+            raise ValueError("還沒有可以語音克隆的聲音，先匯入一個")
+        factory = self.preview_factory
+        if factory is None:
+            from .player import OneOff as factory
+        old, self._preview_out = self._preview_out, None
+        if old is not None:        # 上一句還沒播完（或被丟掉了）：直接換新的
+            old.close()
+        try:
+            out = factory(device or "default")
+        except ValueError:
+            raise
+        except Exception as e:  # noqa: BLE001 — PortAudio 的錯誤訊息是英文
+            raise ValueError(f"打不開這個播放裝置，可能被其他程式獨佔或已經拔掉（{e}）") from e
+        self._preview_out = out
+        self.pipeline.say(text, out=out, on_done=lambda ok, err: threading.Thread(
+            target=self._preview_finish, args=(out, ok, err), name="preview", daemon=True).start())
+
+    def _preview_finish(self, out, ok: bool, err: str):
+        deadline = time.time() + 60
+        while ok and out.is_playing and time.time() < deadline:
+            time.sleep(0.05)
+        time.sleep(0.2)            # 裝置緩衝裡最後一點聲音播完再關
+        out.close()
+        if self._preview_out is out:
+            self._preview_out = None
+            self.emit({"type": "preview", "state": "done" if ok else "fail", "text": err})
+
     # ================= AI 整理句子 =================
     @property
     def rewrite_on(self) -> bool:
@@ -572,6 +619,13 @@ class Controller:
         from .audio_io import _is_vb_cable_playback
         return _is_vb_cable_playback(name)
 
+    def _discord_label(self) -> str:
+        """Discord 輸入裝置該選哪個（看輸出的驅動名稱，A/B 版是 CABLE-A Output）；輸出不是 VB-Cable 就空字串。"""
+        if not self._output_is_cable():
+            return ""
+        from .audio_io import discord_input_label
+        return discord_input_label(self.player.main.name)
+
     @staticmethod
     def _cable_bundled() -> bool:
         from .audio_io import cable_setup_path
@@ -630,6 +684,7 @@ class Controller:
             p = json.loads(self.prefs_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return
+        self.setup_done = bool(p.get("setup_done"))
         if "monitor_volume" in p:
             self.player.set_monitor_volume(float(p["monitor_volume"]))
         if "main_volume" in p:
@@ -653,7 +708,7 @@ class Controller:
                      "monitor_device": self.player.monitor_device,
                      "main_volume": self.player.main_volume,
                      "output_device": getattr(self.player, "output_choice", "auto"),
-                     "language": self.cfg.tts.text_lang})
+                     "language": self.cfg.tts.text_lang, "setup_done": self.setup_done})
         if self.capture is not None:
             data["input_device"] = self.capture.choice
         self.prefs_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")

@@ -17,6 +17,7 @@ from starlette.background import BackgroundTask
 from .audio_io import cable_setup_path
 
 STATIC = Path(__file__).resolve().parent / "static"
+ROOT = STATIC.parent.parent     # 專案資料夾（start.bat 所在）
 
 
 def _msg(e: Exception) -> str:
@@ -128,6 +129,28 @@ def create_app(ctrl, hub: EventHub, data_dir: str | Path = "data") -> FastAPI:
     @app.post("/api/cable-test")
     def cable_test():
         return run(ctrl.test_cable)
+
+    # ---------- 第一次使用的設定引導 ----------
+    @app.post("/api/setup")
+    def setup(body: dict = Body(...)):
+        return run(ctrl.set_setup_done, bool(body.get("done")))
+
+    @app.post("/api/preview")
+    def preview(body: dict = Body(...)):
+        return run(ctrl.preview, body.get("text", ""), body.get("device") or "default")
+
+    @app.post("/api/shortcut")
+    def shortcut():
+        from . import winutil
+        try:
+            return {"ok": True, "path": winutil.create_desktop_shortcut(ROOT)}
+        except ValueError as e:
+            return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
+
+    @app.post("/api/open-mic-privacy")
+    def open_mic_privacy():
+        from . import winutil
+        return run(winutil.open_mic_privacy)
 
     @app.get("/api/devices")
     def devices():

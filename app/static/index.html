@@ -257,6 +257,74 @@ details.more[open] summary{margin-bottom:8px}
 .t-x{width:32px;font-size:18px;line-height:1;background:transparent}
 .t-x:hover{background:color-mix(in srgb,currentColor 12%,transparent)}
 
+/* ---------- 第一次使用的設定引導：一欄、一次只做一件事 ---------- */
+body.setup-on .layout,body.setup-on #modes,body.setup-on .backends{display:none !important}
+.setup-sub{display:none;margin-left:auto;color:var(--text-3);font-size:13px;white-space:nowrap}
+body.setup-on .setup-sub{display:inline}
+body.setup-on #theme{margin-left:auto}
+.btn-solid{background:var(--accent);color:var(--on-accent);border-color:transparent;font-weight:600}
+.btn-solid:hover{background:color-mix(in srgb,var(--accent) 88%,var(--text))}
+#setup{max-width:680px;margin:0 auto;display:grid;gap:16px;
+  padding:4px max(var(--gutter),env(safe-area-inset-right)) max(32px,env(safe-area-inset-bottom)) max(var(--gutter),env(safe-area-inset-left))}
+#setup .card{padding:20px}
+/* 步驟列：常駐每一步的結果，點了跳回那一步 */
+.su-steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:0;padding:0;list-style:none}
+.su-steps button{width:100%;min-height:56px;display:grid;grid-template-columns:auto minmax(0,1fr);grid-template-rows:auto auto;column-gap:8px;align-items:center;text-align:left;
+  padding:8px 10px;border:0;border-radius:var(--r-md);background:transparent;color:var(--text-2)}
+.su-steps button:hover:not(:disabled){background:var(--surface-hover)}
+.su-steps button:disabled{cursor:default}
+.su-steps .no{grid-row:1/3;width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:12.5px;font-weight:600;background:var(--chip-bg);color:var(--text-2)}
+.su-steps .no svg{width:13px;height:13px}
+.su-steps .lb{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.su-steps .val{font-size:12px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:18px}
+.su-steps button[aria-current=step]{background:var(--accent-tint);color:var(--accent);font-weight:600}
+.su-steps button[aria-current=step] .no{background:var(--accent);color:var(--on-accent)}
+.su-steps button[data-state=ok] .no{background:var(--text-2);color:var(--paper)}
+.su-step h2{margin:0;font-size:20px;font-weight:600;display:block;min-height:0}
+.su-step .lead{margin:4px 0 20px;color:var(--text-2)}
+.su-body{display:grid;gap:14px}
+#setup .group{gap:12px;padding:16px}
+.su-label{font-size:13px;font-weight:600;color:var(--text-2)}
+.ok-ic{flex:none;display:inline-grid;place-items:center;width:18px;height:18px;border-radius:50%;background:var(--text-2);color:var(--paper)}
+.ok-ic svg{width:12px;height:12px}
+.su-result{display:flex;align-items:center;gap:10px;min-height:32px;font-size:16px}
+.su-result b{font-weight:600}
+.su-busy{display:inline-flex;align-items:center;gap:10px;color:var(--text-2);min-height:32px}
+.su-busy::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--text-3);animation:blink 1s infinite}
+.su-err{display:flex;gap:10px;align-items:flex-start;color:var(--danger)}
+.su-err .ic{margin-top:2px}
+.su-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+ol.su-howto{margin:0;padding:0;list-style:none;counter-reset:s;display:grid;gap:10px}
+ol.su-howto li{counter-increment:s;display:grid;grid-template-columns:24px minmax(0,1fr);gap:10px;align-items:start}
+ol.su-howto li::before{content:counter(s);width:24px;height:24px;border-radius:50%;background:var(--chip-bg);color:var(--text-2);display:grid;place-items:center;font-size:12.5px;font-weight:600}
+.name-chip{display:inline-block;padding:1px 8px;border-radius:var(--r-sm);background:var(--chip-bg);font-weight:600;color:var(--text);word-break:break-all}
+.meter.big{width:100%;height:10px;border-radius:10px}
+.meter.big i{border-radius:10px;transition:width .08s linear}
+.meter.big.heard i{background:var(--accent)}
+.su-checks{display:grid;gap:8px}
+.su-check{display:grid;grid-template-columns:auto minmax(0,1fr);gap:12px;align-items:center;min-height:56px;padding:10px 14px;background:var(--surface);border-radius:var(--r-md);cursor:pointer;text-align:left}
+.su-check:hover{background:var(--surface-hover)}
+.su-check input{width:20px;height:20px;margin:0;accent-color:var(--accent)}
+.su-check .k{font-size:13px;color:var(--text-3)}
+.su-voices{display:flex;gap:8px;flex-wrap:wrap}
+.su-voices button{min-height:44px;padding:0 16px;border-radius:var(--r-md);border:0;background:var(--chip-bg);color:var(--text);font-size:15px}
+.su-voices button:hover{background:var(--surface-hover)}
+.su-voices button[aria-pressed=true]{background:var(--accent-tint);color:var(--accent);font-weight:600}
+#setup .say{margin-top:0}
+.su-load{display:grid;gap:8px}
+.su-bar{height:4px;border-radius:4px;background:var(--chip-bg);overflow:hidden;position:relative}
+.su-bar::after{content:"";position:absolute;inset:0 auto 0 0;width:30%;background:var(--text-3);border-radius:4px;animation:su-slide 1.4s ease-in-out infinite}
+@keyframes su-slide{from{left:-30%}to{left:100%}}
+.su-ask{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.su-ask b{font-size:16px;margin-right:auto}
+ul.su-tips{margin:0;padding-left:20px;color:var(--text-2);display:grid;gap:4px}
+.su-done{text-align:center;display:grid;justify-items:center;gap:14px;padding:16px 0 4px}
+.su-done .big{font-family:var(--hand);font-size:clamp(44px,8vw,64px);line-height:1.15}
+.su-done .su-check{width:min(360px,100%)}
+.su-foot{display:flex;align-items:center;gap:8px;margin-top:24px;min-height:44px;flex-wrap:nowrap}
+.su-foot .sp{flex:1}
+.su-foot .btn-text{margin:0;padding:0 12px}
+
 /* ---------- 響應式 ---------- */
 @media (max-width:1100px){
   .layout{grid-template-columns:minmax(0,1fr) 300px;grid-template-rows:auto 1fr;grid-template-areas:"main friends" "log settings"}
@@ -271,6 +339,13 @@ details.more[open] summary{margin-bottom:8px}
   .stats{gap:4px 24px}
   #toasts{left:14px;right:14px;align-items:stretch}
   .toast{max-width:none}
+  #setup .card{padding:16px}
+  .setup-sub{display:none !important}
+  .su-steps button{grid-template-columns:1fr;justify-items:center;text-align:center;padding:8px 4px;row-gap:4px}
+  .su-steps .no{grid-row:auto}
+  .su-steps .val{display:none}
+  .su-steps .lb{font-size:12.5px;max-width:100%}
+  #setup .say{flex-direction:column}
 }
 @media (pointer:coarse){
   .seg button,#modes button{min-height:44px}
@@ -295,11 +370,116 @@ details.more[open] summary{margin-bottom:8px}
     <span id="chip-gsv" class="only-clone">GPT-SoVITS</span>
     <span id="chip-rvc" class="only-rvc">RVC</span>
   </div>
+  <span class="setup-sub">第一次使用的設定</span>
   <button class="icon-btn" id="theme" aria-label="切換深色模式" title="切換深色模式">
     <svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>
     <svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
   </button>
 </header>
+
+<!-- 第一次使用的設定引導（prefs.json 的 setup_done 是 false 時取代整個版面） -->
+<div id="setup" hidden>
+  <div class="banner" id="su-ws" role="alert" hidden><span class="ic" aria-hidden="true">!</span><span class="msg">跟 voice-clone-live 斷線了，正在重新連線…</span></div>
+  <nav aria-label="設定步驟"><ol class="su-steps" id="su-steps"></ol></nav>
+
+  <section class="card" id="su-card" aria-live="polite">
+    <div class="su-step" data-step="0">
+      <h2>VB-CABLE</h2>
+      <p class="lead">讓 Discord 收得到變出來的聲音</p>
+      <div class="su-body">
+        <div class="group" id="su-c-run"><span class="su-busy">正在送測試音到 VB-CABLE…</span></div>
+        <div class="group" id="su-c-ok">
+          <div class="su-result"><span class="ok-ic" data-check></span><b>通了</b></div>
+          <div class="note" id="su-c-name"></div>
+        </div>
+        <div class="group" id="su-c-fail">
+          <div class="su-err"><span class="ic" aria-hidden="true">!</span><span id="su-c-err"></span></div>
+          <div class="su-row"><button class="btn btn-primary" id="su-c-retest">再測一次</button><button class="btn" id="su-c-auto">改成自動找 VB-Cable</button></div>
+        </div>
+        <div class="group" id="su-c-missing">
+          <ol class="su-howto">
+            <li id="su-c-li-open"><span>按「打開安裝檔」</span></li>
+            <li id="su-c-li-dl"><span>按「下載 VB-CABLE」，把下載的 zip 解壓</span></li>
+            <li><span>對 <span class="name-chip">VBCABLE_Setup_x64.exe</span> 按右鍵「以系統管理員身分執行」，再按「Install Driver」</span></li>
+            <li><span>重新開機，再打開 voice-clone-live，會從這一步接著做</span></li>
+          </ol>
+          <div class="su-row"><button class="btn btn-primary" id="su-c-open">打開安裝檔</button><a class="btn btn-primary" id="su-c-dl" href="https://vb-audio.com/Cable/" target="_blank" rel="noopener">下載 VB-CABLE</a></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="su-step" data-step="1">
+      <h2>麥克風</h2>
+      <p class="lead">講幾句話，看下面的條會不會動</p>
+      <div class="su-body">
+        <div class="group">
+          <label class="su-label" for="su-mic">麥克風</label>
+          <select id="su-mic" data-key="input_device" data-devices="inputs"></select>
+          <div class="meter big" id="su-meter-box" aria-hidden="true"><i id="su-meter"></i></div>
+          <div class="su-result" id="su-m-wait"><span class="su-busy">等你講話…</span></div>
+          <div class="su-result" id="su-m-ok"><span class="ok-ic" data-check></span><b>收得到聲音</b></div>
+        </div>
+        <div class="group" id="su-m-none">
+          <div class="su-err"><span class="ic" aria-hidden="true">!</span><span>找不到麥克風。插上麥克風後，把這個程式關掉再開一次</span></div>
+        </div>
+        <div class="group" id="su-m-hint">
+          <div class="su-err"><span class="ic" aria-hidden="true">!</span><span>一直沒動的話，可能是選錯麥克風，或 Windows 不讓程式用麥克風</span></div>
+          <div class="su-row"><button class="btn btn-primary" id="su-m-privacy">打開麥克風權限設定</button></div>
+          <div class="note">把「讓桌面應用程式存取您的麥克風」打開</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="su-step" data-step="2">
+      <h2>Discord</h2>
+      <p class="lead">打開 Discord，按左下角的齒輪，進「語音與視訊」</p>
+      <div class="su-checks">
+        <label class="su-check"><input type="checkbox" id="su-d0"><span>輸入裝置選 <span class="name-chip" id="su-d-name">CABLE Output</span></span></label>
+        <label class="su-check"><input type="checkbox" id="su-d1"><span>回音消除關掉<br><span class="k">沒關的話，變出來的聲音會被切掉</span></span></label>
+      </div>
+    </div>
+
+    <div class="su-step" data-step="3">
+      <h2>試一句</h2>
+      <p class="lead" id="su-t-lead"></p>
+      <div class="su-body">
+        <div class="group" id="su-t-main">
+          <span class="su-label">聲音</span>
+          <div class="su-voices" id="su-voices"></div>
+          <label class="su-label" for="su-out">播放裝置</label>
+          <select id="su-out" data-devices="preview"></select>
+          <form class="say" id="su-say"><input id="su-text" value="哈囉，聽得到嗎？" autocomplete="off" aria-label="要唸的句子"><button class="btn btn-solid" id="su-say-btn">唸出來</button></form>
+          <div class="su-load" id="su-t-load"><div class="su-bar"></div><div class="note">語音克隆載入中，第一次要等一下</div></div>
+          <div class="su-err" id="su-t-down"><span class="ic" aria-hidden="true">!</span><span id="su-t-down-text"></span></div>
+        </div>
+        <div class="group" id="su-t-playing"><span class="su-busy" id="su-t-playing-text"></span></div>
+        <div class="group su-ask" id="su-t-ask"><b>聽到了嗎？</b><button class="btn" id="su-t-no">沒聽到</button><button class="btn btn-primary" id="su-t-yes">聽到了</button></div>
+        <div class="group" id="su-t-nohear"><ul class="su-tips"><li>換一個播放裝置再試</li><li>確認 Windows 音量沒有靜音</li></ul></div>
+        <div class="group" id="su-t-fail"><div class="su-err"><span class="ic" aria-hidden="true">!</span><span id="su-t-err"></span></div></div>
+        <div class="group" id="su-t-ok"><div class="su-result"><span class="ok-ic" data-check></span><b>聽到了</b></div></div>
+        <div class="group" id="su-t-empty"><b>還沒有聲音</b>
+          <div class="su-row"><button class="btn btn-primary" id="su-import">匯入聲音</button><button class="btn" data-open-folder>打開聲音資料夾</button></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="su-foot">
+      <button class="btn-text" id="su-back">上一步</button>
+      <span class="sp"></span>
+      <button class="btn-text" id="su-skip">略過</button>
+      <button class="btn btn-solid" id="su-next">下一步</button>
+    </div>
+  </section>
+
+  <section class="card" id="su-finish-card">
+    <div class="su-done">
+      <div class="big">設定完成</div>
+      <div class="note" id="su-skipped">略過的步驟，之後可以在「設定」最下面重新跑一次</div>
+      <label class="su-check"><input type="checkbox" id="su-shortcut" checked><span>在桌面建立捷徑<br><span class="k">之後點它就能打開</span></span></label>
+      <button class="btn btn-solid" id="su-finish" style="min-width:200px">開始使用</button>
+    </div>
+  </section>
+</div>
 
 <div class="layout">
   <main class="main">
@@ -471,6 +651,7 @@ details.more[open] summary{margin-bottom:8px}
       <summary>快捷鍵</summary>
       <div class="keys" id="keys"></div>
     </details>
+    <div class="card-foot"><button class="btn-text" id="setup-again">重新跑一次設定引導</button></div>
   </section>
 </div>
 <div id="toasts"></div>
@@ -639,6 +820,7 @@ function render(){
   notice();
   cableUI();
   updateEmpty();
+  setupUI();
 }
 
 // ---------- 裝置清單 ----------
@@ -649,6 +831,7 @@ function fillDevices(st){
     inputs:  {first:["", "系統預設"], items:DEV.inputs.filter(d => !d.cable), cur:st.input_device},
     outputs: {first:["auto", "自動找 VB-Cable"], items:DEV.outputs, cur:st.output_device},
     monitor: {first:["default", "系統預設的播放裝置"], items:DEV.outputs.filter(d => !d.cable), cur:st.monitor_device},
+    preview: {first:["default", "系統預設的播放裝置"], items:DEV.outputs.filter(d => !d.cable), cur:W ? W.out : "default"},
   };
   $$("select[data-devices]").forEach(el => {
     const L = lists[el.dataset.devices];
@@ -794,8 +977,8 @@ $("#clear-log").onclick = () => {
 // ---------- WebSocket ----------
 function connect(){
   ws = new WebSocket(`ws://${location.host}/ws`);
-  ws.onopen = () => $("#ws-banner").hidden = true;
-  ws.onclose = () => { $("#ws-banner").hidden = false; setTimeout(connect, 1200); };
+  ws.onopen = () => $("#ws-banner").hidden = $("#su-ws").hidden = true;
+  ws.onclose = () => { $("#ws-banner").hidden = $("#su-ws").hidden = false; setTimeout(connect, 1200); };
   ws.onmessage = m => {
     const e = JSON.parse(m.data);
     if(e.type === "state"){
@@ -803,7 +986,9 @@ function connect(){
       if(first){ (e.logs || []).forEach(x => addLog(x, false)); $("#log").scrollTop = 1e9; }
     } else if(e.type === "level"){
       $("#meter").style.width = (e.in * 100).toFixed(1) + "%";
-    } else if(e.type === "status") setStatus(e.status);
+      suLevel(e.in);
+    } else if(e.type === "preview") suPreviewDone(e);
+    else if(e.type === "status") setStatus(e.status);
     else if(e.type === "log") addLog(e);
     else if(e.type === "rvc_stats"){ if(S) S.rvc_stats = e; rvcStats(e); }
   };
@@ -836,7 +1021,7 @@ async function importFile(file, replace = false){
   toast(j.error || "匯入失敗", {error:true});
 }
 const pick = $("#import-file");
-$("#import").onclick = $("#import-empty").onclick = () => pick.click();
+$("#import").onclick = $("#import-empty").onclick = $("#su-import").onclick = () => pick.click();
 pick.onchange = () => { [...pick.files].forEach(f => importFile(f)); pick.value = ""; };
 $$("[data-open-folder]").forEach(b => b.onclick = () => api("/api/voices/open-folder"));
 
@@ -913,6 +1098,159 @@ $$("select[data-key]").forEach(el => el.onchange = () =>
     .then(j => { if(!j?.ok) render(); }));   // 失敗（例如裝置被獨佔）就把選單改回原本的值
 $$(".seg[data-key]").forEach(el => el.onclick = e => { const b = e.target.closest("button"); if(b) api("/api/settings", {[el.dataset.key]: b.dataset.v}); });
 $$("[data-toggle]").forEach(t => t.onclick = () => api("/api/settings", {[t.dataset.toggle]: t.getAttribute("aria-checked") !== "true"}));
+
+// ---------- 第一次使用的設定引導 ----------
+// 步驟：0 VB-CABLE、1 麥克風、2 Discord、3 試一句、4 完成。進度只在這個分頁裡，重新整理會從頭開始
+const SU_STEPS = ["VB-CABLE", "麥克風", "Discord", "試一句"];
+const SU_CHECK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+const SU_HEARD = 0.12;     // level 事件（0–1）超過這個值算有講話
+let W = null;
+$$("[data-check]").forEach(el => el.innerHTML = SU_CHECK);
+
+function suFresh(){
+  return {step:0, result:[null, null, null, null], tested:false, modeAsked:false,
+          heard:0, silent:0, micOk:false, hint:false, discord:[false, false],
+          out:"default", play:"idle", err:"", heardIt:false};
+}
+const suShow = (id, on) => { $(id).hidden = !on; };
+const suShort = s => { const m = (s || "").match(/\((.*)\)\s*$/); return m ? m[1] : (s || ""); };
+
+function suState(){
+  const c = S.cable || {}, t = c.test || {};
+  const cable = c.installed === false ? "missing" : t.state === "ok" ? "ok" : t.state === "fail" ? "fail" : "run";
+  const b = S.backends || {};
+  const ready = S.mode === "clone" && b.gsv === "ready" && b.stt === "ready";
+  const down = S.mode === "clone" && (b.gsv === "down" ? engineDown("GPT-SoVITS", "gsv")
+    : b.stt === "error" ? "Whisper 載入失敗，原因寫在紀錄裡。按重新連線再試一次。" : "");
+  const voices = S.voices.filter(v => v.gsv);
+  return {c, t, cable, ready, down, voices,
+          ok:[cable === "ok", W.micOk, W.discord.every(Boolean), W.heardIt]};
+}
+
+function setupUI(){
+  const on = S.setup_done === false;
+  document.body.classList.toggle("setup-on", on);
+  $("#setup").hidden = !on;
+  if(!on){ W = null; return; }
+  if(!W) W = suFresh();
+  // 「試一句」要用語音克隆；一進來就切過去，讓引擎在前面幾步的時候載入
+  if(!W.modeAsked && S.mode !== "clone"){ W.modeAsked = true; api("/api/mode", {mode:"clone"}); }
+  const st = suState();
+  if(W.step === 0 && !W.tested && st.c.installed !== false && st.t.state !== "running" && st.t.state !== "ok"){
+    W.tested = true; api("/api/cable-test");
+  }
+
+  // 步驟列
+  const vals = ["通了", suShort(S.device_names?.input) || "收得到", "設好了", "聽到了"];
+  $("#su-steps").innerHTML = SU_STEPS.map((label, i) => {
+    const r = W.result[i], cur = i === W.step, reach = i <= W.step || r;
+    const val = r === "skip" ? "略過" : r === "ok" ? vals[i] : "";
+    return `<li><button data-go="${i}" data-state="${r || ""}" ${cur ? 'aria-current="step"' : ""} ${reach && !cur ? "" : "disabled"}>
+      <span class="no">${r === "ok" && !cur ? SU_CHECK : i + 1}</span><span class="lb">${label}</span><span class="val">${esc(val)}</span></button></li>`;
+  }).join("");
+
+  const done = W.step === 4;
+  suShow("#su-card", !done);
+  suShow("#su-finish-card", done);
+  $$(".su-step").forEach(el => el.hidden = +el.dataset.step !== W.step);
+  if(done){ suShow("#su-skipped", W.result.some(r => r !== "ok")); return; }
+
+  // ① VB-CABLE
+  ["run", "ok", "fail", "missing"].forEach(k => suShow(`#su-c-${k}`, st.cable === k));
+  $("#su-c-name").textContent = S.device_names?.output || "";
+  $("#su-c-err").textContent = st.t.text || "";
+  suShow("#su-c-auto", st.c.output_is_cable === false);
+  suShow("#su-c-li-open", !!st.c.bundled); suShow("#su-c-open", !!st.c.bundled);
+  suShow("#su-c-li-dl", !st.c.bundled);   suShow("#su-c-dl", !st.c.bundled);
+
+  // ② 麥克風
+  const noMic = !S.device_names?.input;
+  suShow("#su-m-none", noMic);
+  suShow("#su-m-wait", !noMic && !W.micOk);
+  suShow("#su-m-ok", W.micOk);
+  suShow("#su-m-hint", !noMic && W.hint && !W.micOk);
+  $("#su-meter-box").classList.toggle("heard", W.micOk);
+
+  // ③ Discord
+  $("#su-d-name").textContent = st.c.discord_label || "CABLE Output";
+  $("#su-d0").checked = W.discord[0]; $("#su-d1").checked = W.discord[1];
+
+  // ④ 試一句
+  const empty = !st.voices.length;
+  $("#su-t-lead").textContent = empty ? "先匯入一個聲音包（.zip），或略過這步" : "選一個聲音，按「唸出來」";
+  suShow("#su-t-empty", empty);
+  suShow("#su-t-main", !empty);
+  $("#su-voices").innerHTML = st.voices.map(v => `<button data-voice="${esc(v.key)}" aria-pressed="${v.key === S.voice}">${esc(v.name)}</button>`).join("");
+  $("#su-out").value = W.out;
+  $("#su-say-btn").disabled = !st.ready || W.play === "playing";
+  suShow("#su-t-load", !st.ready && !st.down);
+  suShow("#su-t-down", !!st.down);
+  $("#su-t-down-text").textContent = st.down;
+  const cv = cur();
+  $("#su-t-playing-text").textContent = `正在用${cv ? cv.name : ""}的聲音唸…`;
+  suShow("#su-t-playing", !empty && W.play === "playing");
+  suShow("#su-t-ask", !empty && W.play === "asked");
+  suShow("#su-t-nohear", !empty && W.play === "nohear");
+  suShow("#su-t-fail", !empty && W.play === "fail");
+  $("#su-t-err").textContent = W.err;
+  suShow("#su-t-ok", !empty && W.heardIt);
+
+  // 底部按鈕：這步還沒過關就不能按「下一步」，但隨時可以略過
+  const ok = st.ok[W.step];
+  suShow("#su-back", W.step > 0);
+  suShow("#su-skip", !ok);
+  $("#su-next").disabled = !ok;
+}
+
+function suGo(i){
+  W.step = i;
+  if(i === 0) W.tested = false;              // 回到這步：沒通過的話重測一次
+  if(i === 1){ W.silent = 0; W.hint = false; }
+  setupUI();
+  scrollTo({top:0});
+}
+
+function suLevel(v){
+  if(!W || W.step !== 1 || S.setup_done !== false) return;
+  $("#su-meter").style.width = (v * 100).toFixed(1) + "%";
+  if(W.micOk) return;
+  if(v > SU_HEARD){ W.heard += 100; W.silent = 0; if(W.heard >= 1000){ W.micOk = true; setupUI(); } }
+  else { W.silent += 100; if(W.silent >= 8000 && !W.hint){ W.hint = true; setupUI(); } }
+}
+
+function suPreviewDone(e){
+  if(!W) return;
+  W.play = e.state === "done" ? "asked" : "fail";
+  W.err = e.text || "";
+  setupUI();
+}
+
+$("#su-steps").onclick = e => { const b = e.target.closest("[data-go]"); if(b && !b.disabled) suGo(+b.dataset.go); };
+$("#su-next").onclick = () => { W.result[W.step] = "ok"; suGo(W.step + 1); };
+$("#su-skip").onclick = () => { W.result[W.step] = "skip"; suGo(W.step + 1); };
+$("#su-back").onclick = () => suGo(W.step - 1);
+$("#su-c-retest").onclick = () => api("/api/cable-test");
+$("#su-c-auto").onclick = () => api("/api/settings", {output_device:"auto"}).then(j => { if(j?.ok) api("/api/cable-test"); });
+$("#su-c-open").onclick = () => api("/api/cable-setup");
+$("#su-mic").addEventListener("change", () => { if(W){ W.micOk = false; W.heard = W.silent = 0; W.hint = false; setupUI(); } });
+$("#su-m-privacy").onclick = () => api("/api/open-mic-privacy");
+[0, 1].forEach(i => $(`#su-d${i}`).onchange = e => { W.discord[i] = e.target.checked; setupUI(); });
+$("#su-voices").onclick = e => { const b = e.target.closest("button"); if(b){ if(!W.heardIt) W.play = "idle"; api("/api/voice", {key:b.dataset.voice}); } };
+$("#su-out").onchange = e => { W.out = e.target.value; if(!W.heardIt) W.play = "idle"; setupUI(); };
+$("#su-say").onsubmit = async e => {
+  e.preventDefault();
+  const text = $("#su-text").value.trim(); if(!text) return;
+  W.play = "playing"; W.heardIt = false; W.err = ""; setupUI();
+  const j = await api("/api/preview", {text, device:W.out});
+  if(!j?.ok && W.play === "playing"){ W.play = "idle"; setupUI(); }
+};
+$("#su-t-yes").onclick = () => { W.heardIt = true; W.play = "idle"; setupUI(); };
+$("#su-t-no").onclick = () => { W.play = "nohear"; setupUI(); };
+$("#su-finish").onclick = async () => {
+  if($("#su-shortcut").checked){ const j = await api("/api/shortcut"); if(j?.ok) toast("已在桌面建立捷徑"); }
+  api("/api/setup", {done:true});
+};
+$("#setup-again").onclick = () => { W = null; api("/api/setup", {done:false}); };
 
 connect();
 </script>

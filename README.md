@@ -29,13 +29,15 @@
 | `engines\rvc\` | RVC 推論需要的部分，含自己的 `runtime\`（約 7 GB） | `scripts\copy_engines.ps1` |
 | `models\whisper\` | Whisper large-v3-turbo（1.6 GB） | 第一次切到語音克隆時自動下載 |
 | `voices\` | 聲音，一個聲音一個資料夾，可以隨時增減 | 介面匯入或直接放 |
-| `data\` | 介面調過的音高（`overrides.json`）、回收區（`trash\`，留 7 天） | 程式自動 |
+| `data\` | 介面調過的音高（`overrides.json`）、裝置與設定引導完成與否（`prefs.json`）、回收區（`trash\`，留 7 天） | 程式自動 |
 | `logs\` | `gpt-sovits.log`、`rvc.log`、`latency.csv` | 程式自動 |
 | `.venv\` | 開發用的 venv（不會打包） | 見下方 |
 
 三個 Python 環境刻意分開：主程式、GPT-SoVITS、RVC 的套件版本互相衝突（RVC 要 fairseq、faiss，兩個引擎用 CUDA 11.8 的 torch，Whisper 要 CUDA 12 的 cuBLAS）。
 
-`start.bat` 優先用 `runtime\`，沒有才用 `.venv\`。主程式啟動後，GPT-SoVITS 和 RVC 會在第一次用到時自動啟動，主程式結束時一起關掉（Windows Job Object，直接關視窗也一樣）。
+`start.bat` 優先用 `runtime\`，沒有才用 `.venv\`。主程式啟動後，GPT-SoVITS 和 RVC 會在第一次用到時自動啟動，主程式結束時一起關掉（Windows Job Object，直接關視窗也一樣）。已經有一份在跑時再執行 `start.bat`，只會打開原本那份的網頁就結束。
+
+第一次打開（`data\prefs.json` 沒有 `setup_done: true`）時，介面是「設定引導」：VB-CABLE 測試 → 麥克風收音 → Discord 兩項設定 → 用選的聲音試唸一句（播到使用者選的裝置，不送 Discord）→ 建立桌面捷徑（指向 `start.bat`、視窗最小化）。每一步都可以略過；設定卡片最下面可以重新跑一次。
 
 ## 從頭建立
 

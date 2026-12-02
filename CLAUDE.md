@@ -14,9 +14,10 @@
 ## 目前狀態（2026-12-02）
 
 - 兩種模式都在真的 GPU、真的模型上跑通：`start.bat` → 自動啟動引擎 → 語音克隆 / 即時變聲 → VB-Cable。
-- 開發機上有三個聲音（`voices/` 不進版控）：GPT-SoVITS 都是 v2Pro 微調權重，其中一位只有語音克隆；RVC 音高預設 +12（男聲扮女聲）。
+- 開發機上有六個聲音（`voices/` 不進版控）：GPT-SoVITS 都是 v2Pro 微調權重，其中一個（guga）只有語音克隆；RVC 音高：女聲 +12（男聲扮女聲），duckweed、alallalllal 是 0（參考音約 155–160 Hz，看起來是男聲）。
 - 打包腳本寫好了，但**打包被使用者取消**（先自己用用看），還沒產出過 7z，也沒在別台電腦上測過。
-- 測試 87 個，約 20 秒。
+- 第一次打開是「設定引導」（VB-CABLE → 麥克風 → Discord → 試一句 → 桌面捷徑），取代原本照說明檔自己設定的安裝流程。使用者看過 DEMO 後同意這個設計，已經接進正式介面，但還沒在真的程式上走過一次。
+- 測試 93 個，約 25 秒。
 
 ## 行程架構
 
@@ -41,7 +42,7 @@ voice-clone-live (main.py，runtime\python.exe 或開發用 .venv)
 | `models\whisper\` | Whisper large-v3-turbo（1.6 GB，HF 快取格式） | 第一次用語音克隆時自動下載 |
 | `voices\` | 聲音，一個聲音一個資料夾 | 介面匯入或直接放 |
 | `data\overrides.json` | 介面上調的 RVC 音高等（每個聲音分開，不改 voice.yaml） | 程式 |
-| `data\prefs.json` | 麥克風、送到 Discord 的裝置與音量、監聽開關／裝置／音量、說的語言 | 程式 |
+| `data\prefs.json` | 麥克風、送到 Discord 的裝置與音量、監聽開關／裝置／音量、說的語言、`setup_done`（設定引導做完了沒） | 程式 |
 | `data\trash\` | 刪除的聲音（7 天後自動清） | 程式 |
 | `logs\` | 引擎輸出、`latency.csv` | 程式 |
 | `drivers\VBCABLE_Driver_Pack45\` | VB-CABLE 官方套件，**原封不動**解壓（授權只允許原樣散布、不允許整合進別的安裝流程，所以程式只幫忙打開資料夾，不替使用者執行安裝） | 從 vb-audio.com 下載解壓；`package.ps1` 沒有就擋 |
@@ -53,8 +54,8 @@ voice-clone-live (main.py，runtime\python.exe 或開發用 .venv)
 
 | 路徑 | 用途 |
 | --- | --- |
-| `main.py` | 組裝元件；先讀 `data/prefs.json` 開上次選的裝置（打不開就退回預設；連預設都沒有時播放用 `_NullSink`、麥克風不啟動，程式照樣開、錯誤顯示在介面）；`Hotkeys`（聲音增減時重新註冊、衝突只提示一次）；`chdir` 到專案資料夾、拒絕非 ASCII 路徑 |
-| `app/controller.py` | 核心。模式狀態、收音分流；連線與載入模型放進單一背景佇列 `_jobs`；`_ensure_engine()` 自動啟動引擎；`start_voice_watch()` 熱插拔；`_set_device()`、`set_language()`、`load_prefs()` / `_save_prefs()`；`snapshot()` 是推給網頁的完整狀態 |
+| `main.py` | 組裝元件；先讀 `data/prefs.json` 開上次選的裝置（打不開就退回預設；連預設都沒有時播放用 `_NullSink`、麥克風不啟動，程式照樣開、錯誤顯示在介面）；`Hotkeys`（聲音增減時重新註冊、衝突只提示一次）；`chdir` 到專案資料夾、拒絕非 ASCII 路徑；`_already_running()`：連接埠上已經有一份在跑就只打開網頁、結束（桌面捷徑點第二次的情況） |
+| `app/controller.py` | 核心。模式狀態、收音分流；連線與載入模型放進單一背景佇列 `_jobs`；`_ensure_engine()` 自動啟動引擎；`start_voice_watch()` 熱插拔；`_set_device()`、`set_language()`、`load_prefs()` / `_save_prefs()`；設定引導用的 `set_setup_done()`、`preview()`（「試一句」：`Pipeline.say(out=…)` 播到 `player.OneOff`，不送主輸出，播完推 `preview` 事件）；`snapshot()` 是推給網頁的完整狀態 |
 | `app/engines.py` | `Engine`（啟動、等連接埠、失敗時回報 log 最後一行）、`_Job`（Job Object）、`reset_gsv_config()` |
 | `app/rewrite.py` | 選用：本地 LLM（Ollama）把辨識結果整理通順（修錯字、刪贅詞），語言跟 `tts.text_lang`；失敗或逾時用原句。介面上一律叫「AI」。打開時 `Controller.set_rewrite()` 先 `check()`（Ollama 連得上、有模型、順便載入顯存），不行就維持關閉、原因放 `rewrite_error` 顯示在開關下面；使用中連不上 Pipeline 送 `rewrite_down` 自動關掉 |
 | `app/pipeline.py` | 語音克隆管線：STT 執行緒 + TTS 執行緒；`_prepare()` 只在中文時轉簡體；STT 略過時把 `stt.last_reject` 寫進紀錄；寫 `logs/latency.csv` |
@@ -63,10 +64,11 @@ voice-clone-live (main.py，runtime\python.exe 或開發用 .venv)
 | `app/hallucination.py` | 已知的字幕雜訊句型（用簡體寫，比對前文字與句型都轉簡體）；只收正常聊天不會講的，「謝謝」這類交給 VAD |
 | `app/tts_client.py` | GPT-SoVITS `/tts` 串流用戶端；`WavStreamParser` 解析只有第一塊帶檔頭的串流 wav；權重用絕對路徑；`forget_weights()` 讓同路徑的新權重也會重新載入 |
 | `app/rvc_client.py` | RVC 橋接用戶端：累積成區塊送出、收回音訊、`id` 對應同步請求 |
-| `app/player.py` | `_Sink` = 一個輸出裝置（push 時套音量＋`soft_limit()` 軟限幅）；`Player` = 主輸出（`set_main`、`main_volume`）＋可在執行中開關的監聽（`set_monitor`、`set_monitor_device`）；`trim()` 限制 RVC 延遲累積 |
+| `app/player.py` | `_Sink` = 一個輸出裝置（push 時套音量＋`soft_limit()` 軟限幅）；`Player` = 主輸出（`set_main`、`main_volume`）＋可在執行中開關的監聽（`set_monitor`、`set_monitor_device`）；`trim()` 限制 RVC 延遲累積；`OneOff` = 「試一句」用的單次播放裝置（拒絕 VB-Cable） |
+| `app/winutil.py` | 建立桌面捷徑（PowerShell + WScript.Shell，指向 `start.bat`、視窗最小化；桌面位置用 `GetFolderPath` 問，OneDrive 搬走的也找得到）、打開 Windows 麥克風權限設定頁 |
 | `app/audio_io.py` | 收音（`set_device()` 執行中換麥克風；WASAPI 要 `auto_convert` 才能開 16 kHz）；`find_device()`（完全同名優先、`"auto"` 看括號裡的驅動名稱找 VB-Cable）；`list_devices()` 給介面選（WASAPI 完整名稱優先、濾掉音效對應表）；VB-Cable 檢查：`has_vb_cable()`（`main.py` 啟動時查一次，存在 `ctrl.cable_installed`）、`cable_loopback()`（「輸出」旁的「測試」：經 `player.push` 播 1 kHz 測試音、從同驅動名稱的 CABLE Output 收音、`tone_snr()` > 30 算通）、`cable_setup_path()` |
 | `app/voices.py` | `VoiceBank`：熱插拔 `rescan()`、`import_zip` / `export_zip`、`trash` / `restore` / `purge_trash` |
-| `app/web.py` | FastAPI 路由 + `EventHub`；`/api/devices`；聲音包 API（`/api/voices/...`，匯出傳完就刪）；非 GET 請求與 WebSocket 檢查 `Origin`，擋跨站請求 |
+| `app/web.py` | FastAPI 路由 + `EventHub`；`/api/devices`；聲音包 API（`/api/voices/...`，匯出傳完就刪）；設定引導 API（`/api/setup`、`/api/preview`、`/api/shortcut`、`/api/open-mic-privacy`）；非 GET 請求與 WebSocket 檢查 `Origin`，擋跨站請求 |
 | `app/static/index.html` | 單檔前端（HTML + CSS + 原生 JS），無建置步驟 |
 | `app/config.py` | pydantic 設定模型，對應 `config.yaml` |
 | `rvc_bridge/rvc_server.py` | 在 RVC 環境執行；`Engine` 照 RVC 官方實作緩衝、rms mix、SOLA；新舊兩版 `infer()` 都支援（`self.legacy`），`info()` 回報支援的音高偵測方式 |
@@ -114,18 +116,18 @@ voices/<key>/
 
 ## Discord 那邊必須設定
 
-噪音抑制選「無」、回音消除關、自動增益控制關、輸入敏感度關掉自動判定並拉到最左。沒設定的話合成的聲音會被當成噪音濾掉（使用者實際遇過）。寫在 `使用說明.txt` 安裝第 3 步。
+只要**回音消除關**（使用者 2026-12-02 實測：其他維持預設就正常）。沒關的話合成的聲音會被切掉（使用者實際遇過）。寫在設定引導第 3 步（輸入裝置的名字照 `snapshot()["cable"]["discord_label"]`）；`使用說明.txt` 的常見問題也有，噪音抑制選「無」、自動增益控制關只放在那裡當備案。
 
 ## 指令
 
 ```bat
-.venv\Scripts\python -m pytest -q tests -W error::pytest.PytestUnhandledThreadExceptionWarning   :: 87 個，約 20 秒，不需要 GPU / 麥克風
+.venv\Scripts\python -m pytest -q tests -W error::pytest.PytestUnhandledThreadExceptionWarning   :: 93 個，約 25 秒，不需要 GPU / 麥克風
 start.bat                               :: 啟動（runtime\ 優先，沒有才用 .venv）
 runtime\python.exe -X utf8 main.py --mode rvc --no-browser
 powershell -ExecutionPolicy Bypass -File scripts\package.ps1 [-Voices a,b] [-Compression fast|store|small]
 ```
 
-實機測試前先確認使用者沒有開著 `start.bat`（8765 被佔用時新開的會直接結束）；使用者開著時不要播聲音、不要切 GPT-SoVITS 權重，會影響他正在用的。
+實機測試前先確認使用者沒有開著 `start.bat`（8765 上已經有一份在跑時，新開的只會打開網頁就結束；被別的程式佔用則啟動失敗）；使用者開著時不要播聲音、不要切 GPT-SoVITS 權重，會影響他正在用的。
 
 ## 測試設計
 
@@ -135,6 +137,7 @@ powershell -ExecutionPolicy Bypass -File scripts\package.ps1 [-Voices a,b] [-Com
 - `tests/test_modes.py`：RVC 用戶端 ↔ 真的橋接伺服器（真 TCP）、Controller 模式切換、引擎自動啟動、熱插拔重載、網頁 API（聲音包、跨站防護）、監聽與語言設定的記憶
 - `tests/test_voices.py`：熱插拔、zip 匯入（路徑穿越、不完整的包）、匯出、回收區、VB-Cable 自動偵測、裝置清單、GPT-SoVITS 設定重設
 - `tests/test_cable.py`：VB-Cable 偵測、收音端配對（含 A/B 版亂碼名稱）、測試音判斷、「測試」按鈕與 API
+- `tests/test_setup.py`：設定引導完成狀態的記憶、「試一句」只播到選的裝置（不送主輸出）與合成失敗回報、設定引導 API（捷徑用假的，不會真的在桌面建檔）、`_already_running()`（真的 uvicorn）、`OneOff` 拒絕 VB-Cable
 - `tests/test_rewrite.py`：假 Ollama；AI 整理句子打開前的確認、連不上維持關閉、使用中斷線自動關掉
 - `tests/test_hallucination.py`：實測時 Whisper 真的生出來的幻覺句子要擋下、正常聊天要留下
 
@@ -143,7 +146,7 @@ powershell -ExecutionPolicy Bypass -File scripts\package.ps1 [-Voices a,b] [-Com
 ## 慣例
 
 - 所有使用者看得到的字（介面、log、錯誤訊息）用台灣繁體中文口語、用詞通用：講「聲音」「使用者」，不講「朋友」（程式註解、文件也一樣）；錯誤訊息要寫清楚怎麼修。使用者是拿到打包版、不懂技術的人，不要叫他們執行 .bat 或改程式，優先給介面上能做的事。
-- 執行緒之間的狀態變化一律走 `Controller.emit()`；`type` 有 `state`、`status`、`log`、`level`、`rvc_stats`。要更新整個介面就呼叫 `push_state()`。
+- 執行緒之間的狀態變化一律走 `Controller.emit()`；`type` 有 `state`、`status`、`log`、`level`、`rvc_stats`、`preview`。要更新整個介面就呼叫 `push_state()`。
 - 會碰網路或載入模型的動作，丟進 `Controller._job()`，不要在網頁請求或快捷鍵的執行緒裡直接做。
 - 換 TTS 聲音要透過 `Pipeline.set_voice()`，讓 TTS 執行緒在下一句之前換。
 - `sounddevice`、`keyboard`、`faster_whisper`、`silero_vad` 都延後到用到時才 import。
@@ -170,7 +173,7 @@ powershell -ExecutionPolicy Bypass -File scripts\package.ps1 [-Voices a,b] [-Com
 - Windows 的 MME 裝置名稱最多 31 字會被截斷，存設定要用 WASAPI 的完整名稱；WASAPI 不會自動轉取樣率，麥克風要 `WasapiSettings(auto_convert=True)`。PortAudio 的裝置清單在啟動時固定，新插的裝置要重開才看得到。
 - 播放前 32 kHz → 48 kHz 重新取樣會讓接近 0 dBFS 的波形衝過 1.0；以前用 `np.clip` 硬截斷會破音，現在用 `soft_limit()`。
 - `shutil.move` 會保留資料夾舊的修改時間；移進回收區後要 `os.utime`，不然剛刪的會被當成超過 7 天清掉。
-- **`.bat` 一定要用 CRLF 換行**。Write 工具寫出來是 LF，cmd 遇到 LF 加中文會把指令切錯位置（出現 `'on.exe' 不是內部或外部命令`）。改完用 PowerShell 執行 `cmd /c "完整路徑\start.bat"` 實測。
+- **`.bat` 一定要用 CRLF 換行**。Write 工具寫出來是 LF，cmd 遇到 LF 加中文會把指令切錯位置（出現 `'on.exe' 不是內部或外部命令`）。改完用 PowerShell 執行 `cmd /c "完整路徑\start.bat"` 實測。`start.bat` 只有出錯（exit code 非 0）才 `pause`，正常結束或「已經開著了」直接關視窗。
 - Windows 內建 `tar` 壓 7z 會先把整包寫到 `%TEMP%`（C 槽、約 10 GB）；`package.ps1` 已改成放在 `dist\tmp`（這個改動還沒實際跑過）。
 - 在 Git Bash 用 curl 傳中文 JSON 會被編碼弄壞，手動測 API 用 Python。heredoc 裡寫 `'''` 或 `\\` 容易出錯，補丁腳本用 Write 寫檔再執行。
 - 監聽裝置不能設成喇叭，VAD 模式下會形成迴圈。
@@ -194,6 +197,8 @@ powershell -ExecutionPolicy Bypass -File scripts\package.ps1 [-Voices a,b] [-Com
 - 沒有聲音時：名單顯示空狀態（匯入聲音／打開資料夾），舞台引導去匯入，隱藏每個聲音專屬的 RVC 設定
 - 紀錄依 `seq` 把同一句的辨識、整理後的句子、出聲延遲放成一塊；即時變聲模式只顯示狀態訊息
 - `body.mode-clone` / `body.mode-rvc` 控制 `.only-clone` / `.only-rvc`；`body[data-status]` 控制狀態圓點與錄音中外框
+- 設定引導（`#setup`，`body.setup-on` 時取代整個版面、藏起模式切換）：一欄、一次一步；頂端步驟列常駐每步的結果（通了／裝置名稱／設好了／聽到了／略過），點了跳回；底部「上一步｜略過｜下一步」位置固定，這步沒過關「下一步」不能按但隨時可略過。各步的元素是固定的 HTML、用 `hidden` 切換，`setupUI()` 在 `render()` 最後呼叫；進度在 `W`（只存在分頁裡）。CSS class 都用 `su-` 開頭，避免撞到正式介面的 `.group`、`.meter`。麥克風選單直接用 `data-key="input_device"` 接上既有的設定。進到引導就切到語音克隆，讓引擎在前幾步時載入
+- 「試一句」播到使用者選的裝置（預設系統預設，清單濾掉 VB-Cable），不強迫用耳機
 - 避免：大寫英文標籤、中間點連接的資訊字串、卡片陰影、裝飾性動畫、「無 XX」這類填空字
 
 ## 實測（RTX 4070 Super）
@@ -209,10 +214,11 @@ powershell -ExecutionPolicy Bypass -File scripts\package.ps1 [-Voices a,b] [-Com
 
 - 在真的程式上用日文 / 英文唸一句（只有單元測試確認不會被轉成簡體）
 - 實際切換監聽裝置、送到 Discord 的裝置（只測過換麥克風）
-- 改完 Discord 設定後聲音是否還會被濾掉（等使用者回報）
 - 打包出 7z、解壓到別的路徑執行、在別台電腦上執行
 - 「輸出 → 測試」在真的 VB-Cable 上跑（只有假資料的單元測試；寫的時候使用者開著程式，沒播測試音）
 - 沒裝 VB-Cable 的電腦上看到頂端橫幅、按「打開安裝檔」
+- 設定引導在真的瀏覽器、真的程式上走一次（只有 jsdom 跑過整個流程和單元測試）：VB-CABLE 自動測試、麥克風音量門檻 0.12 是否合適、「試一句」真的從選的裝置出聲、建立的桌面捷徑點了能開、再點一次只打開網頁
+- 捷徑路徑有中文時 PowerShell 回傳的字串會變亂碼（捷徑本身建得出來，前端沒用到這個值）
 
 ## 可能的下一步
 

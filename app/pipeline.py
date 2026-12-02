@@ -44,11 +44,12 @@ class Pipeline:
         """Segmenter 的 callback。排隊太多就丟最舊的。"""
         self._put_bounded(self.q_utt, utt)
 
-    def say(self, text: str):
-        """跳過 STT，直接用目前的聲音唸一段文字（介面的試唸框）。"""
+    def say(self, text: str, out=None, on_done=None):
+        """跳過 STT，直接用目前的聲音唸一段文字（介面的試唸框）。
+        out：播到這裡而不是主輸出；on_done(ok, 錯誤訊息)：合成完呼叫。"""
         now = time.perf_counter()
         import numpy as np
-        utt = Utterance(audio=np.zeros(0, np.float32), t_start=now, t_end=now)
+        utt = Utterance(audio=np.zeros(0, np.float32), t_start=now, t_end=now, out=out, on_done=on_done)
         utt.timings["stt"] = 0.0
         self.emit({"type": "log", "kind": "you", "seq": utt.seq, "text": text, "typed": True})
         self._put_bounded(self.q_text, (utt, self._prepare(text)))
@@ -136,6 +137,7 @@ class Pipeline:
             self.busy["tts"] = True
             t0 = time.perf_counter()
             first = None
+            out = utt.out or self.player
             try:
                 for sr, pcm in self.tts.stream(text, self.cancel):
                     if first is None:
@@ -143,12 +145,14 @@ class Pipeline:
                         utt.timings["tts_first"] = first - t0
                         utt.timings["total_first"] = first - utt.t_end
                         self.emit({"type": "status", "status": "speaking"})
-                    self.player.push(sr, pcm)
+                    out.push(sr, pcm)
             except Exception as e:  # noqa: BLE001
                 self.emit({"type": "log", "kind": "error", "text": f"TTS 錯誤：{e}"})
+                _notify(utt, False, f"合成失敗：{e}")
                 continue
             finally:
                 self.busy["tts"] = False
+            _notify(utt, first is not None, "" if first is not None else "GPT-SoVITS 沒有回傳聲音")
             utt.timings["tts_total"] = time.perf_counter() - t0
             if first is not None:
                 t = utt.timings
@@ -202,6 +206,15 @@ class Pipeline:
 def _print_event(ev: dict):
     if ev.get("type") == "log":
         print(f"[{ev.get('kind')}] {ev.get('text', '')} {ev.get('latency', '')}", flush=True)
+
+
+def _notify(utt: Utterance, ok: bool, err: str):
+    if utt.on_done is None:
+        return
+    try:
+        utt.on_done(ok, err)
+    except Exception as e:  # noqa: BLE001 — 回呼出錯不能弄掛 TTS 執行緒
+        print(f"[TTS] on_done 出錯：{e}", flush=True)
 
 
 def _drain(q: queue.Queue):

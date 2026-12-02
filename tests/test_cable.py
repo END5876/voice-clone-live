@@ -100,10 +100,14 @@ def test_snapshot_flags_wrong_output(tmp_path):
     try:
         c = ctrl.snapshot()["cable"]
         assert c["installed"] is None and c["output_is_cable"] is False and c["test"]["state"] == ""
+        assert c["discord_label"] == ""
         ctrl.player.main = Main("CABLE Input (VB-Audio Virtual Cable)")
         ctrl.cable_installed = True
         c = ctrl.snapshot()["cable"]
         assert c["installed"] is True and c["output_is_cable"] is True
+        assert c["discord_label"] == "CABLE Output"
+        ctrl.player.main = Main("ÄÄÄ (VB-Audio Cable A)")     # A/B 版名稱前半段是亂碼
+        assert ctrl.snapshot()["cable"]["discord_label"] == "CABLE-A Output"
     finally:
         ctrl.rvc.close()
 

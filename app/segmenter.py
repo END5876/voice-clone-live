@@ -23,6 +23,8 @@ class Utterance:
     t_end: float                     # 放開 PTT / VAD 判定講完的時間
     seq: int = field(default_factory=lambda: next(_seq))
     timings: dict = field(default_factory=dict)
+    out: object = None               # 不是 None 時播到這裡，不送主輸出（設定引導的「試一句」）
+    on_done: object = None           # 合成完呼叫 on_done(ok, 錯誤訊息)
 
     @property
     def duration(self) -> float:

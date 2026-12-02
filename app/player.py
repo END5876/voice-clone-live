@@ -133,6 +133,36 @@ class _NullSink:
         pass
 
 
+class OneOff:
+    """設定引導的「試一句」：直接播到使用者選的裝置，不經過送到 Discord 的主輸出。播完由呼叫端關掉。"""
+
+    def __init__(self, device):
+        from .audio_io import _is_vb_cable_playback
+
+        self.sink = _Sink(device)
+        self.name = self.sink.name
+        if _is_vb_cable_playback(self.name):
+            self.close()
+            raise ValueError("這個裝置是 VB-Cable，自己聽不到。選你的耳機或喇叭")
+        self.sink.start()
+
+    def push(self, sr: int, pcm: np.ndarray):
+        self.sink.push(resample(pcm, sr, self.sink.sr))
+
+    def clear(self):
+        self.sink.clear()
+
+    @property
+    def is_playing(self) -> bool:
+        return self.sink.pending_samples > 0
+
+    def close(self):
+        try:
+            self.sink.close()
+        except Exception:  # noqa: BLE001 — 還沒開始或已經關了
+            pass
+
+
 class Player:
     """主輸出（VB-Cable）＋選用的監聽（自己耳機聽）。監聽可以在執行中開關。"""
 
