@@ -105,6 +105,7 @@ class Controller:
             "voices": [x.summary() for x in self.voices.voices.values()],
             "voice_problems": [{"key": k, "text": t} for k, t in self.voices.problems.items()],
             "backends": dict(self.backends),
+            "engines": {k: k in self.engines for k in ("gsv", "rvc")},   # 引擎資料夾在不在（決定提示怎麼寫）
             "rvc_info": {k: self.rvc.info.get(k) for k in ("sr", "model_sr", "block_time", "f0methods")} if self.rvc.info else {},
             "rvc_stats": self.rvc_stats,
             "settings": {
@@ -267,6 +268,13 @@ class Controller:
             raise
         self.log("info", f"{eng.label} 已啟動")
 
+    def _engine_hint(self, key: str) -> str:
+        """連不上引擎時告訴使用者怎麼辦（使用者拿到的是打包版，不叫他們執行 .bat）。"""
+        if key in self.engines:
+            return "按重新連線再試一次"
+        folder = self.cfg.engines.gpt_sovits_dir if key == "gsv" else self.cfg.engines.rvc_dir
+        return f"找不到引擎資料夾 {folder}，整包重新解壓一次再打開"
+
     def _activate_clone(self):
         v = self.voices.current
         # 1) GPT-SoVITS
@@ -276,15 +284,14 @@ class Controller:
             self.push_state()
             if not self.tts.ping():
                 self.backends["gsv"] = "down"
-                hint = "按重新連線再試一次" if "gsv" in self.engines else "請先執行 scripts\\start_tts_server.bat"
-                raise RuntimeError(f"連不到 GPT-SoVITS（{self.cfg.tts.base_url}），{hint}")
+                raise RuntimeError(f"連不到 GPT-SoVITS（{self.cfg.tts.base_url}），{self._engine_hint('gsv')}")
             self.backends["gsv"] = "ready"
         if v and v.has_gsv:
             if self.pipeline:
                 self.pipeline.set_voice(v)
             else:
                 self.tts.set_voice(v)
-                # GPT-SoVITS 剛啟動時第一句要 5 秒以上（CUDA 暖機），先在背景唸一句丟掉，朋友第一次講話才不會以為壞了
+                # GPT-SoVITS 剛啟動時第一句要 5 秒以上（CUDA 暖機），先在背景唸一句丟掉，使用者第一次講話才不會以為壞了
                 try:
                     self.tts.synth("你好。")
                 except Exception as e:  # noqa: BLE001
@@ -315,9 +322,9 @@ class Controller:
             self.push_state()
             try:
                 self.rvc.connect()
-            except Exception:
+            except Exception as e:
                 self.backends["rvc"] = "down"
-                raise
+                raise RuntimeError(f"{e}，{self._engine_hint('rvc')}") from e
         if not v or not v.has_rvc:
             self.backends["rvc"] = "connected"
             return
@@ -335,10 +342,10 @@ class Controller:
             self.rvc.reset()
         self.backends["rvc"] = "ready"
 
-    # ================= 朋友 =================
+    # ================= 聲音 =================
     def select_voice(self, key: str):
         if key not in self.voices.voices:
-            raise ValueError(f"沒有這位朋友：{key}")
+            raise ValueError(f"沒有這個聲音：{key}")
         v = self.voices.voices[key]
         if self.mode and not v.supports(self.mode):
             need = "ref.wav + ref.txt" if self.mode == "clone" else "rvc/*.pth"
@@ -389,7 +396,7 @@ class Controller:
         cur = self.voices.current_key
         touched = set(changes.get("updated", [])) | set(changes.get("removed", []))
         if self.rvc.loaded_key in touched:
-            self.rvc.loaded_key = None             # 模型檔換了或朋友被移除，下次重新載入
+            self.rvc.loaded_key = None             # 模型檔換了或聲音被移除，下次重新載入
         if cur in touched and hasattr(self.tts, "forget_weights"):
             self.tts.forget_weights()
         if self.mode:
@@ -456,7 +463,7 @@ class Controller:
             raise ValueError("試唸只能在「語音克隆」模式、而且載入完成後使用")
         cur = self.voices.current
         if not cur or not cur.has_gsv:
-            raise ValueError(f"{cur.name if cur else '目前沒有朋友，'}沒有語音克隆素材")
+            raise ValueError(f"{cur.name if cur else '目前沒有選聲音，'}沒有語音克隆素材")
         self.pipeline.say(text)
 
     # ================= AI 整理句子 =================
@@ -526,7 +533,7 @@ class Controller:
             elif k in RVC_VOICE_KEYS:
                 cur = self.voices.current
                 if cur is None:
-                    raise ValueError("還沒有任何朋友，先匯入聲音")
+                    raise ValueError("還沒有任何聲音，先匯入一個")
                 cur.rvc[k] = float(val) if k != "pitch" else int(val)
                 rvc_params[k] = cur.rvc[k]
             elif k == "monitor":
@@ -656,7 +663,7 @@ class Controller:
         if self.pipeline and self.mode == "clone":
             cur = self.voices.current
             if not cur or not cur.has_gsv:
-                self.log("error", "還沒有可以語音克隆的朋友，先匯入聲音")
+                self.log("error", "還沒有可以語音克隆的聲音，先匯入一個")
                 return
             self.pipeline.submit(utt)
 

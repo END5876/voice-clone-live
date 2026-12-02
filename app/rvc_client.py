@@ -49,8 +49,7 @@ class RVCClient:
         try:
             s = socket.create_connection((self.cfg.host, self.cfg.port), timeout=timeout)
         except OSError as e:
-            raise RVCError(f"連不到 RVC 伺服器 {self.cfg.host}:{self.cfg.port}，"
-                           f"請先執行 scripts\\start_rvc_server.bat（{e.__class__.__name__}）") from e
+            raise RVCError(f"連不到 RVC（{self.cfg.host}:{self.cfg.port}，{e.__class__.__name__}）") from e
         s.settimeout(None)
         s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         self.sock = s

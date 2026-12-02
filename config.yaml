@@ -57,14 +57,14 @@ tts:
   speed_factor: 1.0
   top_k: 15
   temperature: 1.0
-  # 有些朋友有微調權重、有些沒有時，切回沒有權重的朋友要換回底模。
+  # 有些聲音有微調權重、有些沒有時，切回沒有權重的聲音要換回底模。
   # 填 GPT-SoVITS 底模的路徑（相對於 GPT-SoVITS 資料夾或絕對路徑）；都沒微調就留 null
   base_gpt_weights: null
   base_sovits_weights: null
 
 voices:
   dir: voices
-  default: null        # 啟動時選哪位朋友（資料夾名稱）；null = 名單上第一位
+  default: null        # 啟動時選哪個聲音（資料夾名稱）；null = 名單上第一個
 
 rvc:
   host: 127.0.0.1
@@ -75,14 +75,14 @@ rvc:
   f0method: rmvpe                          # rmvpe | fcpe | pm
   threshold: -60                           # 靜音門檻 dB，-60 = 關閉
   rms_mix_rate: 0.0                        # 0 = 音量跟隨你的起伏，1 = 用模型的音量
-  # 預設音高、索引比例寫在各朋友的 voice.yaml 的 rvc: 區段
+  # 預設音高、索引比例寫在各聲音的 voice.yaml 的 rvc: 區段
 
 hotkeys:
   cancel: esc
   toggle_rewrite: f12
-  next_voice: f9                           # 依序切換 voices/ 下所有朋友
+  next_voice: f9                           # 依序切換 voices/ 下所有聲音
   toggle_mode: f10                         # 語音克隆 ↔ 即時變聲
-  # 每個朋友自己的切換鍵寫在 voices/<名字>/voice.yaml 的 hotkey
+  # 每個聲音自己的切換鍵寫在 voices/<名字>/voice.yaml 的 hotkey
 
 pipeline:
   max_pending: 3                           # 排隊超過就丟最舊的一句

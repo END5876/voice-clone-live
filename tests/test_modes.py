@@ -209,7 +209,7 @@ def test_rvc_client_errors(rvc_port, voice_dir):
         cli.load(carol, 48000)
     cli.close()
     down = RVCClient(RVCCfg(port=free_port()), on_audio=lambda *a: None)
-    with pytest.raises(RVCError, match="start_rvc_server"):
+    with pytest.raises(RVCError, match="連不到 RVC"):
         down.connect(timeout=0.5)
 
 
@@ -294,11 +294,11 @@ def test_controller_full_flow(voice_dir, tmp_path, tts_url, rvc_port):
     assert wait_for(lambda: len(player.chunks) >= n0 + 4)
     assert player.chunks[-1][0] == 48000
 
-    # 換朋友會重新載入 RVC 模型
+    # 換聲音會重新載入 RVC 模型
     ctrl.select_voice("carol")
     assert ctrl.wait_idle() and ctrl.rvc.loaded_key == "carol"
 
-    # 調音高：記到這位朋友身上、存檔、送到伺服器
+    # 調音高：記到這個聲音身上、存檔、送到伺服器
     ctrl.update_settings({"pitch": 4, "threshold": -45})
     assert ctrl.wait_idle()
     assert ctrl.voices.voices["carol"].rvc["pitch"] == 4
@@ -338,7 +338,9 @@ def test_controller_backends_down(voice_dir, tmp_path):
     ctrl.set_mode("clone")
     assert ctrl.wait_idle()
     assert ctrl.backends["gsv"] == "down" and ctrl.status == "error"
-    assert any("start_tts_server" in e.get("text", "") for e in events if e.get("type") == "log")
+    logs = [e.get("text", "") for e in events if e.get("type") == "log"]
+    assert any("找不到引擎資料夾" in t for t in logs) and not any(".bat" in t for t in logs)
+    assert ctrl.snapshot()["engines"] == {"gsv": False, "rvc": False}
     ctrl.set_mode("rvc")
     assert ctrl.wait_idle()
     assert ctrl.backends["rvc"] == "down" and ctrl.status == "error"
@@ -436,7 +438,7 @@ def test_hot_plug_reloads_current_rvc_voice(voice_dir, tmp_path, tts_url, rvc_po
     assert any("更新了 Bob" in e.get("text", "") for e in events)
 
     import shutil
-    shutil.rmtree(voice_dir / "bob")                                        # 目前的朋友被移除
+    shutil.rmtree(voice_dir / "bob")                                        # 目前的聲音被移除
     ctrl._voices_changed(ctrl.voices.rescan())
     assert ctrl.wait_idle()
     assert ctrl.voices.current_key is None or ctrl.voices.current.has_rvc

@@ -45,7 +45,7 @@ class SegmenterCfg(BaseModel):
 
 class STTCfg(BaseModel):
     model: str = "large-v3-turbo"
-    model_dir: str = "models/whisper"          # 模型放在專案裡，整包搬給朋友不用重新下載
+    model_dir: str = "models/whisper"          # 模型放在專案裡，整包搬到別台電腦不用重新下載
     device: str = "cuda"
     compute_type: str = "float16"
     language: str | None = "zh"

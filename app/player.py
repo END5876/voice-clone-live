@@ -105,19 +105,48 @@ class _Sink:
         self._stream.close()
 
 
+class _NullSink:
+    """完全沒有播放裝置時的替身：收到的聲音直接丟掉，讓程式照樣開起來、介面能顯示錯誤。"""
+
+    device = None
+    sr = 48000
+    channels = 1
+    name = ""
+    pending_samples = 0
+
+    def __init__(self, volume: float = 1.0):
+        self.volume = volume
+
+    def start(self):
+        pass
+
+    def push(self, pcm):
+        pass
+
+    def clear(self):
+        pass
+
+    def trim(self, max_samples: int):
+        pass
+
+    def close(self):
+        pass
+
+
 class Player:
     """主輸出（VB-Cable）＋選用的監聽（自己耳機聽）。監聽可以在執行中開關。"""
 
-    def __init__(self, output_device, monitor_device=None, monitor_volume: float = 0.6):
+    def __init__(self, output_device, monitor_device=None, monitor_volume: float = 0.6, silent: bool = False):
         self.output_choice = output_device      # "auto" = 自動找 VB-Cable，或裝置名稱
-        self.main = _Sink(output_device)
+        # silent：連系統預設都打不開（電腦沒有任何播放裝置），先用不出聲的替身
+        self.main = _NullSink() if silent else _Sink(output_device)
         self.main_volume = 1.0                  # 送到 Discord 的音量（介面可調 0–2）
         self.monitor: _Sink | None = None
         self.monitor_device = monitor_device if monitor_device is not None else "default"
         self.monitor_volume = monitor_volume
         self._started = False
         self.sinks = [self.main]          # 整個換掉，播放執行緒不會讀到改到一半的 list
-        print(f"[播放] 輸出到：{self.main.name}（{self.main.sr} Hz）")
+        print(f"[播放] 輸出到：{self.main.name or '（沒有播放裝置）'}（{self.main.sr} Hz）")
         if monitor_device is not None:
             self.set_monitor(True)
 

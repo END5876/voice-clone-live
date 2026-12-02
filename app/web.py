@@ -153,7 +153,7 @@ def create_app(ctrl, hub: EventHub, data_dir: str | Path = "data") -> FastAPI:
         except FileExistsError as e:
             key = e.args[0]
             return JSONResponse({"ok": False, "exists": key,
-                                 "error": f"已經有一位叫 {key} 的朋友"}, status_code=409)
+                                 "error": f"已經有一個叫 {key} 的聲音"}, status_code=409)
         except (ValueError, KeyError) as e:
             return JSONResponse({"ok": False, "error": _msg(e)}, status_code=400)
         finally:
@@ -165,8 +165,8 @@ def create_app(ctrl, hub: EventHub, data_dir: str | Path = "data") -> FastAPI:
         try:
             path = ctrl.export_voice(key, data_dir / "exports")
         except KeyError:
-            return JSONResponse({"ok": False, "error": f"沒有這位朋友：{key}"}, status_code=404)
-        # 傳完就刪，一位朋友就幾百 MB，不要堆在 data\exports
+            return JSONResponse({"ok": False, "error": f"沒有這個聲音：{key}"}, status_code=404)
+        # 傳完就刪，一個聲音就幾百 MB，不要堆在 data\exports
         return FileResponse(path, media_type="application/zip", filename=path.name,
                             background=BackgroundTask(path.unlink, missing_ok=True))
 
@@ -175,17 +175,17 @@ def create_app(ctrl, hub: EventHub, data_dir: str | Path = "data") -> FastAPI:
         try:
             return {"ok": True, "trash": ctrl.trash_voice(key)}
         except KeyError:
-            return JSONResponse({"ok": False, "error": f"沒有這位朋友：{key}"}, status_code=404)
+            return JSONResponse({"ok": False, "error": f"沒有這個聲音：{key}"}, status_code=404)
 
     @app.post("/api/voices/restore")
     def voice_restore(body: dict = Body(...)):
         try:
             return {"ok": True, "key": ctrl.restore_voice(str(body.get("trash", "")))}
         except FileExistsError as e:
-            return JSONResponse({"ok": False, "error": f"已經有一位叫 {e.args[0]} 的朋友，無法復原"},
+            return JSONResponse({"ok": False, "error": f"已經有一個叫 {e.args[0]} 的聲音，無法復原"},
                                 status_code=409)
         except KeyError:
-            return JSONResponse({"ok": False, "error": "找不到要復原的朋友，可能已經清掉了"}, status_code=404)
+            return JSONResponse({"ok": False, "error": "找不到要復原的聲音，可能已經清掉了"}, status_code=404)
 
     @app.post("/api/voices/open-folder")
     def voice_open_folder():

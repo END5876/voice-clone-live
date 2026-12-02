@@ -1,6 +1,6 @@
-"""朋友聲音庫：掃描 voices/<名字>/ 資料夾，支援熱插拔、匯入與匯出 .zip 聲音包。
+"""聲音庫：掃描 voices/<名字>/ 資料夾，支援熱插拔、匯入與匯出 .zip 聲音包。
 
-一位朋友可以有兩種素材，有哪種就能用哪個模式：
+一個聲音可以有兩種素材，有哪種就能用哪個模式：
   語音克隆（GPT-SoVITS）：ref.wav + ref.txt，選用 *.ckpt + *.pth（放在資料夾根目錄）
   即時變聲（RVC）：      rvc/*.pth + 選用 rvc/*.index
 """
@@ -77,7 +77,7 @@ def _pick_index(folder: Path) -> Path | None:
 
 
 def load_voice(folder: Path) -> Voice:
-    """讀一位朋友的資料夾。素材不齊丟 FileNotFoundError，voice.yaml 寫錯丟 ValueError；訊息不含資料夾名稱。"""
+    """讀一個聲音的資料夾。素材不齊丟 FileNotFoundError，voice.yaml 寫錯丟 ValueError；訊息不含資料夾名稱。"""
     meta = {}
     if (folder / "voice.yaml").exists():
         try:
@@ -156,7 +156,7 @@ def _stamp() -> str:
 
 
 class VoiceBank:
-    """朋友聲音庫，支援熱插拔：rescan() 會比對資料夾指紋，套用新增、改動、移除。
+    """聲音庫，支援熱插拔：rescan() 會比對資料夾指紋，套用新增、改動、移除。
 
     資料夾內容要連續兩次掃描都一樣才套用，避免讀到複製到一半的檔案。
     名稱以 _ 或 . 開頭的資料夾會略過（例如解壓中的暫存資料夾）。
@@ -181,7 +181,7 @@ class VoiceBank:
             self.current_key = default
 
     def purge_trash(self, days: float = 7):
-        """回收區只留最近幾天（一位朋友的模型就幾百 MB）。"""
+        """回收區只留最近幾天（一個聲音的模型就幾百 MB）。"""
         if not self.trash_dir.is_dir():
             return
         cutoff = time.time() - days * 86400
@@ -244,7 +244,7 @@ class VoiceBank:
             self._applied[key] = sig
             try:
                 v = load_voice(entry)
-            except Exception as e:  # noqa: BLE001 — 一個資料夾壞掉不能影響其他朋友
+            except Exception as e:  # noqa: BLE001 — 一個資料夾壞掉不能影響其他聲音
                 if self.problems.get(key) != str(e):
                     changes["failed"].append(key)
                 self.problems[key] = str(e)
@@ -279,7 +279,7 @@ class VoiceBank:
             key = import_zip(zip_path, self.root, trash_dir=self.trash_dir)
         except FileExistsError as e:
             self._applied[name] = sig
-            self.problems[name] = f"已經有一位叫 {e.args[0]} 的朋友。要取代的話，從介面的「匯入」選這個檔案"
+            self.problems[name] = f"已經有一個叫 {e.args[0]} 的聲音。要取代的話，從介面的「匯入」選這個檔案"
             changes["failed"].append(name)
             return
         except Exception as e:  # noqa: BLE001
@@ -305,7 +305,7 @@ class VoiceBank:
 
     # ---------- 刪除與復原 ----------
     def trash(self, key: str) -> str:
-        """把朋友的資料夾移到 data/trash，回傳可以用來復原的 id。"""
+        """把聲音的資料夾移到 data/trash，回傳可以用來復原的 id。"""
         src = self.root / key
         if key not in self.voices and key not in self.problems or not src.is_dir():
             raise KeyError(key)
@@ -351,7 +351,7 @@ class VoiceBank:
         if not self.overrides_path:
             return
         data = self._read_overrides()
-        rvc = data.setdefault("rvc", {})          # 保留暫時被移走的朋友的設定
+        rvc = data.setdefault("rvc", {})          # 保留暫時被移走的聲音的設定
         rvc.update({k: v.rvc for k, v in self.voices.items() if v.has_rvc})
         self.overrides_path.parent.mkdir(parents=True, exist_ok=True)
         self.overrides_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -410,7 +410,7 @@ def import_zip(zip_path: Path, root: Path, *, replace: bool = False, trash_dir: 
 
 
 def export_zip(folder: Path, out_path: Path) -> Path:
-    """把朋友的資料夾打包成 zip（裡面有一層同名資料夾），給別人匯入用。"""
+    """把聲音的資料夾打包成 zip（裡面有一層同名資料夾），給別人匯入用。"""
     folder, out_path = Path(folder), Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     tmp = out_path.with_name(out_path.name + ".part")

@@ -1,4 +1,4 @@
-﻿# 建立主程式的可攜 Python（runtime\），打包給朋友時用；venv 搬到別台電腦會壞，所以不用 venv。
+﻿# 建立主程式的可攜 Python（runtime\），打包給別人用時需要；venv 搬到別台電腦會壞，所以不用 venv。
 #   powershell -ExecutionPolicy Bypass -File scripts\build_runtime.ps1
 #
 # 內容：官方 Python 3.12 嵌入版 + requirements.txt + CPU 版 torch（只給 Silero VAD 用）

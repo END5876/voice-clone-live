@@ -13,7 +13,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='11' y='3' width='10' height='17' rx='5' fill='%231F5FD1'/%3E%3Cpath d='M7 15a9 9 0 0 0 18 0M16 24v5' stroke='%231F5FD1' stroke-width='3' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
 <style>
 /* ===================== Token =====================
-   強調色 --accent ＝ 可以點的東西與選取中（主要按鈕、選中的模式與朋友、開關、滑桿、錄音中）。
+   強調色 --accent ＝ 可以點的東西與選取中（主要按鈕、選中的模式與聲音、開關、滑桿、錄音中）。
    紅色 --danger 只給錯誤，一律搭配「!」圖示與文字。
    卡片無框無陰影；陰影只給浮層（提示條）。
    z-index：頁首 50、選單 150、拖放遮罩 180、提示條 200、確認框（<dialog> 頂層）。 */
@@ -162,7 +162,7 @@ body.mode-rvc .utt{display:none}
 .say input{flex:1;min-width:0;min-height:44px;background:var(--surface);border:1px solid var(--line);border-radius:var(--r-md);padding:0 14px;outline:none}
 .say input:focus-visible{border-color:var(--accent);outline:2px solid var(--accent);outline-offset:-1px}
 
-/* ---------- 朋友 ---------- */
+/* ---------- 聲音 ---------- */
 .friends{display:flex;flex-direction:column;gap:2px}
 .friend{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:8px;min-height:44px;padding:7px 10px 7px 12px;
   border:0;border-radius:var(--r-md);background:transparent;text-align:left;color:var(--text)}
@@ -492,7 +492,7 @@ const groups = new Map();   // seq → 一句話的紀錄區塊
 
 const BACK = {ready:"ready", connected:"ready", loading:"busy", connecting:"busy", starting:"busy", down:"bad", error:"bad"};
 const BACK_TXT = {ready:"已就緒", connected:"已連線", loading:"載入中", connecting:"連線中", starting:"啟動中", down:"沒有連上", error:"載入失敗"};
-const KEYNAME = {toggle_mode:"切換模式", next_voice:"換下一位", cancel:"停止播放", toggle_rewrite:"AI 整理句子開關"};
+const KEYNAME = {toggle_mode:"切換模式", next_voice:"換下一個聲音", cancel:"停止播放", toggle_rewrite:"AI 整理句子開關"};
 
 // ---------- 小工具 ----------
 function api(path, body){
@@ -571,7 +571,7 @@ function render(){
   lastVoice = v && v.key;
   setStatus(S.status);
 
-  // 朋友
+  // 聲音
   const problems = S.voice_problems || [];
   $("#voice-count").textContent = S.voices.length ? S.voices.length + " 位" : "";
   const moreBtn = (key, name) => `<button class="row-more" data-key="${esc(key)}" data-name="${esc(name)}" aria-haspopup="menu" aria-expanded="false" aria-label="${esc(name)}的更多動作">
@@ -588,7 +588,7 @@ function render(){
     const isZip = /\.zip$/i.test(p.key);
     return `<div class="frow bad"><span class="nm">${esc(p.key)}</span><span class="why"><span class="ic" aria-hidden="true">!</span><span>${esc(p.text)}</span></span>${isZip ? "" : moreBtn(p.key, p.key)}</div>`;
   }).join("");
-  if(menuFor){   // 名單重畫了：選單接回同一位朋友的新按鈕，朋友不見了就關掉
+  if(menuFor){   // 名單重畫了：選單接回同一個聲音的新按鈕，聲音不見了就關掉
     const nb = [...$$("#friends .row-more")].find(b => b.dataset.key === menuFor.dataset.key);
     if(nb){ menuFor = nb; nb.setAttribute("aria-expanded", "true"); } else closeMenu();
   }
@@ -627,7 +627,7 @@ function render(){
   $("#f-index").classList.toggle("dim", !idxOk);
   $("#index-note").textContent = idxOk ? "越高越像他，但咬字可能變糊" : "沒有 added 開頭的 .index 檔，這項不會生效";
 
-  // 快捷鍵（朋友各自的快捷鍵寫在朋友名單裡，這裡不重複）
+  // 快捷鍵（各聲音的快捷鍵寫在聲音名單裡，這裡不重複）
   const hk = S.hotkeys || {};
   $("#keys").innerHTML = (mode === "clone" && !vad ? `<kbd>${esc((st.ptt_key || "").toUpperCase())}</kbd><span>按住說話</span>` : "")
     + Object.entries(KEYNAME).filter(([k]) => hk[k]).map(([k, n]) => `<kbd>${esc(hk[k].toUpperCase())}</kbd><span>${n}</span>`).join("");
@@ -676,7 +676,7 @@ function setStatus(st){
   if(S) S.status = st;
   document.body.dataset.status = st;
   const v = cur(), name = v ? v.name : "他", seg = S && S.settings.segmenter_mode;
-  if(S && !v && st !== "loading" && st !== "error"){ $("#foot").textContent = "先在「聲音」匯入一位朋友的聲音"; return; }
+  if(S && !v && st !== "loading" && st !== "error"){ $("#foot").textContent = "先在「聲音」匯入一個聲音"; return; }
   const key = S ? S.settings.ptt_key : "caps lock";
   $("#foot").textContent = {
     idle: seg === "vad" ? "直接講話，停頓一下就會送出" : `按住 ${key} 或下面的按鈕說話`,
@@ -712,17 +712,23 @@ function cableUI(){
   else n.textContent = "";
 }
 
+// 引擎連不上：有裝就是啟動失敗（顯存不夠等，原因在紀錄裡），沒裝就是包不完整
+function engineDown(label, key){
+  if(S.engines && S.engines[key] === false) return `找不到 ${label} 引擎，這份程式可能沒有解壓完整。把整包重新解壓一次再打開。`;
+  return `${label} 沒有啟動成功，原因寫在下面的紀錄裡。按重新連線再試一次。`;
+}
+
 function notice(){
   let msg = "";
   const b = S.backends;
   if(S.mode === "clone"){
-    if(b.gsv === "down") msg = "連不到 GPT-SoVITS。先執行 scripts\\start_tts_server.bat，看到 Uvicorn running 後按重新連線。";
-    else if(b.stt === "error") msg = "Whisper 載入失敗，錯誤訊息在終端機視窗裡。";
-    else if(S.voices.length && !S.voices.some(v => v.gsv)) msg = "還沒有朋友可以語音克隆。匯入有 ref.wav 的聲音包，或改用即時變聲。";
+    if(b.gsv === "down") msg = engineDown("GPT-SoVITS", "gsv");
+    else if(b.stt === "error") msg = "Whisper 載入失敗，原因寫在下面的紀錄裡。按重新連線再試一次。";
+    else if(S.voices.length && !S.voices.some(v => v.gsv)) msg = "還沒有可以語音克隆的聲音。匯入有 ref.wav 的聲音包，或改用即時變聲。";
   } else if(S.mode === "rvc"){
-    if(b.rvc === "down") msg = "連不到 RVC。先執行 scripts\\start_rvc_server.bat，看到「RVC 橋接伺服器就緒」後按重新連線。";
-    else if(b.rvc === "error") msg = "RVC 模型載入失敗，錯誤訊息在 RVC 伺服器的視窗裡。";
-    else if(S.voices.length && !S.voices.some(v => v.rvc)) msg = "還沒有朋友可以即時變聲。匯入有 rvc 模型的聲音包，或改用語音克隆。";
+    if(b.rvc === "down") msg = engineDown("RVC", "rvc");
+    else if(b.rvc === "error") msg = "RVC 模型載入失敗，原因寫在下面的紀錄裡。換一個聲音試試，或按重新連線。";
+    else if(S.voices.length && !S.voices.some(v => v.rvc)) msg = "還沒有可以即時變聲的聲音。匯入有 rvc 模型的聲音包，或改用語音克隆。";
   }
   $("#notice-text").textContent = msg;
   $("#notice").hidden = !msg;

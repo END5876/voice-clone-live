@@ -154,7 +154,7 @@ GSV_BASE = {"t2s_weights_path": "GPT_SoVITS/pretrained_models/s1v3.ckpt",
 
 def reset_gsv_config(folder: Path):
     """GPT-SoVITS 換權重時會把絕對路徑寫回設定檔；啟動前改回內建底模，整包搬到別台電腦才乾淨。
-    朋友的權重由 voice-clone-live 在選朋友時載入，不靠這個檔。只改 custom 區段。"""
+    各聲音的權重由 voice-clone-live 在選聲音時載入，不靠這個檔。只改 custom 區段。"""
     cfg = folder / "GPT_SoVITS" / "configs" / "tts_infer.yaml"
     if not cfg.exists():
         return

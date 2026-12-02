@@ -292,3 +292,33 @@ def test_soft_limit_never_clips_and_leaves_quiet_audio_alone():
     assert np.abs(y).max() <= LIMIT_CEIL + 1e-6
     assert np.all(np.diff(np.sign(y)) == np.diff(np.sign(loud)))     # 波形形狀（正負）不變
     assert np.abs(np.diff(y)).max() <= np.abs(np.diff(loud)).max()   # 沒有硬截斷造成的跳變
+
+
+def test_player_without_any_output_device():
+    """電腦完全沒有播放裝置：用不出聲的替身，程式照樣開、之後還能換成真的裝置。"""
+    from app.player import Player
+
+    p = Player("auto", None, silent=True)
+    p.start()
+    p.push(32000, np.ones(320, np.float32))
+    p.trim(0.1)
+    p.clear()
+    assert p.main.name == "" and p.output_choice == "auto" and p.output_sr == 48000
+
+
+def test_capture_set_device_without_mic(monkeypatch):
+    """啟動時沒有麥克風（從沒開成功）：換裝置失敗時不要再去開原本那個，直接回報這次的錯誤。"""
+    from app import audio_io
+
+    cap = audio_io.AudioCapture(None)
+    calls = []
+
+    def boom(self):
+        calls.append(1)
+        raise RuntimeError("no device")
+
+    monkeypatch.setattr(audio_io.AudioCapture, "start", boom)
+    monkeypatch.setattr(audio_io, "find_device", lambda c, kind: 3)
+    with pytest.raises(RuntimeError, match="no device"):
+        cap.set_device("USB Mic")
+    assert calls == [1] and cap.choice is None and cap.device is None

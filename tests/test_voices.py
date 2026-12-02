@@ -170,7 +170,7 @@ def test_trash_and_restore_keep_overrides(bank):
     tid = bank.trash("bob")
     assert "bob" not in bank.voices and bank.current_key == "alice"
     assert json.loads(bank.overrides_path.read_text(encoding="utf-8"))["rvc"]["bob"]["pitch"] == 12
-    bank.save_overrides()                               # 不在的朋友的設定也要留著
+    bank.save_overrides()                               # 不在的聲音的設定也要留著
     assert json.loads(bank.overrides_path.read_text(encoding="utf-8"))["rvc"]["bob"]["pitch"] == 12
 
     assert bank.restore(tid) == "bob"
@@ -211,7 +211,7 @@ def test_trash_keeps_recent_and_purges_old(tmp_path, bank):
     import os
     import time as _t
     old_mtime = _t.time() - 30 * 86400
-    os.utime(bank.root / "alice", (old_mtime, old_mtime))   # 很久沒改過的朋友
+    os.utime(bank.root / "alice", (old_mtime, old_mtime))   # 很久沒改過的聲音
     tid = bank.trash("alice")
     bank.purge_trash()
     assert (bank.trash_dir / tid).exists()                     # 剛刪的不能被當成舊的清掉

@@ -1,4 +1,4 @@
-﻿# 把 GPT-SoVITS 和 RVC 整合包裡「推論需要」的部分複製到 engines\，讓整個專案可以整包搬給朋友。
+﻿# 把 GPT-SoVITS 和 RVC 整合包裡「推論需要」的部分複製到 engines\，讓整個專案可以整包搬到別台電腦。
 # 訓練用的底模、資料集、logs、uvr5、asr 都不帶。可以重複執行（robocopy 只複製有變動的檔案）。
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\copy_engines.ps1 `

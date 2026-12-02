@@ -12,7 +12,7 @@ dist/
 drivers/
 logs/
 data/
-# 朋友的聲音素材不要進版控
+# 聲音素材不要進版控
 voices/*
 *.ckpt
 *.pth

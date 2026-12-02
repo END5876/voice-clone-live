@@ -1,10 +1,10 @@
 # voice-clone-live
 
-用朋友的聲音在 Discord 講話，兩種模式在網頁介面上一鍵切換：
+換成別的聲音在 Discord 講話，兩種模式在網頁介面上一鍵切換：
 
 | 模式 | 流程 | 特色 |
 | --- | --- | --- |
-| **語音克隆** | 你講話 → Whisper 轉文字 →（AI 整理句子）→ GPT-SoVITS 用朋友的聲音唸出來 | 可選擇用 AI 把口語整理通順；放開後約 0.2–0.4 秒出聲，你的情緒、笑聲不會傳過去 |
+| **語音克隆** | 你講話 → Whisper 轉文字 →（AI 整理句子）→ GPT-SoVITS 用選定的聲音唸出來 | 可選擇用 AI 把口語整理通順；放開後約 0.2–0.4 秒出聲，你的情緒、笑聲不會傳過去 |
 | **即時變聲** | 你講話 → RVC 只換音色 | 邊講邊變、保留語氣；講話方式還是你自己的 |
 
 兩種模式都輸出到 VB-Cable 虛擬麥克風，Discord 選它當輸入裝置。全部在本機跑。
@@ -16,7 +16,7 @@
                           網頁介面 http://127.0.0.1:8765
 ```
 
-給朋友的使用說明在 [使用說明.txt](使用說明.txt)，聲音包怎麼做在 [docs/聲音包格式.md](docs/聲音包格式.md)。這份是給維護、打包的人看的。
+給使用者的說明在 [使用說明.txt](使用說明.txt)，聲音包怎麼做在 [docs/聲音包格式.md](docs/聲音包格式.md)。這份是給維護、打包的人看的。
 
 ## 資料夾
 
@@ -28,7 +28,7 @@
 | `engines\gpt-sovits\` | GPT-SoVITS v2Pro 推論需要的部分，含自己的 `runtime\`（約 8 GB） | `scripts\copy_engines.ps1` |
 | `engines\rvc\` | RVC 推論需要的部分，含自己的 `runtime\`（約 7 GB） | `scripts\copy_engines.ps1` |
 | `models\whisper\` | Whisper large-v3-turbo（1.6 GB） | 第一次切到語音克隆時自動下載 |
-| `voices\` | 朋友的聲音，一人一個資料夾，可以隨時增減 | 介面匯入或直接放 |
+| `voices\` | 聲音，一個聲音一個資料夾，可以隨時增減 | 介面匯入或直接放 |
 | `data\` | 介面調過的音高（`overrides.json`）、回收區（`trash\`，留 7 天） | 程式自動 |
 | `logs\` | `gpt-sovits.log`、`rvc.log`、`latency.csv` | 程式自動 |
 | `.venv\` | 開發用的 venv（不會打包） | 見下方 |
@@ -60,16 +60,16 @@ py -3.12 -m venv .venv
 .venv\Scripts\pip install -r requirements.txt pytest librosa
 ```
 
-## 打包給朋友
+## 打包分享
 
 ```bat
-powershell -ExecutionPolicy Bypass -File scripts\package.ps1                      :: 包含 voices\ 所有朋友
+powershell -ExecutionPolicy Bypass -File scripts\package.ps1                      :: 包含 voices\ 所有聲音
 powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -Voices alice,bob  :: 只包這幾位
 ```
 
-輸出在 `dist\voice-clone-live-日期.7z`。用 Windows 內建的 `tar` 產生，朋友用 Windows 11 的檔案總管或 7-Zip 解壓。不會打包 `.venv`、`data`、`logs`、`tests`。
+輸出在 `dist\voice-clone-live-日期.7z`。用 Windows 內建的 `tar` 產生，對方用 Windows 11 的檔案總管或 7-Zip 解壓。不會打包 `.venv`、`data`、`logs`、`tests`。
 
-之後只想分享新的聲音，不用重新打包整個程式：介面上「⋯」→「匯出」，把 zip 傳給朋友，對方拖進網頁就好。
+之後只想分享新的聲音，不用重新打包整個程式：介面上「⋯」→「匯出」，把 zip 傳給對方，拖進網頁就好。
 
 ## 新增聲音
 
@@ -108,9 +108,9 @@ runtime\python.exe scripts\bench_latency.py --in my_voice.wav -n 10
 | 出聲太慢 | 首塊大小調小（8–12）、`stt.model` 換 `small` |
 | 合成斷斷續續、有接縫 | 首塊大小調大，或串流模式改 2 |
 | 顯存不夠 | `stt.compute_type: int8_float16` |
-| 遊戲名、朋友暗號辨識錯 | 加進 `stt.initial_prompt` |
+| 遊戲名、專有名詞辨識錯 | 加進 `stt.initial_prompt` |
 | 一直出現「字幕」「謝謝觀看」這類怪句 | 加進 `stt.hallucination_blacklist` |
-| 唸得怪、咬字跑掉 | 檢查那位朋友的 `ref.txt` 跟 `ref.wav` 是否一字不差 |
+| 唸得怪、咬字跑掉 | 檢查那個聲音的 `ref.txt` 跟 `ref.wav` 是否一字不差 |
 
 AI 整理句子（本地 LLM 修同音錯字、刪贅詞與重複，不改意思、不模仿講話方式）：安裝 [Ollama](https://ollama.com)、`ollama pull qwen2.5:7b-instruct`，在介面打開或按 F12；`config.yaml` 的 `rewrite.enabled` 只決定預設開關。語言跟著介面上的「語言」。超過 `rewrite.timeout_s` 沒回應就用原句。
 
@@ -118,8 +118,8 @@ AI 整理句子（本地 LLM 修同音錯字、刪贅詞與重複，不改意思
 
 | 項目 | 數字 |
 | --- | --- |
-| 語音克隆：放開到出聲（熱機後） | 0.17–0.39 秒；換朋友後第一句多約 1 秒（載入權重） |
-| 即時變聲：每 0.25 秒區塊推論 | 約 80 ms；換朋友約 1 秒 |
+| 語音克隆：放開到出聲（熱機後） | 0.17–0.39 秒；換聲音後第一句多約 1 秒（載入權重） |
+| 即時變聲：每 0.25 秒區塊推論 | 約 80 ms；換聲音約 1 秒 |
 | 顯存（Whisper + GPT-SoVITS + RVC 都載入） | 約 3.6 GB |
 | 第一次啟動 | GPT-SoVITS 約 20 秒、RVC 約 10 秒 |
 
@@ -133,4 +133,4 @@ AI 整理句子（本地 LLM 修同音錯字、刪贅詞與重複，不改意思
 
 ## 注意
 
-只在朋友知道並同意的情況下使用，而且只在你們的群組裡玩。分享聲音包前確認本人同意，不要上傳到公開的地方，也不要拿去對群組外的人冒充他們。
+只在聲音本人知道並同意的情況下使用，而且只在你們的群組裡玩。分享聲音包前確認本人同意，不要上傳到公開的地方，也不要拿去對群組外的人冒充他們。

@@ -1,5 +1,5 @@
-﻿# 打包成一個 .7z 給朋友：解壓後雙擊 start.bat 就能用。用 Windows 內建的 tar，不用另外裝 7-Zip。
-#   powershell -ExecutionPolicy Bypass -File scripts\package.ps1                     # 包含 voices\ 裡所有朋友
+﻿# 打包成一個 .7z 分享出去：解壓後雙擊 start.bat 就能用。用 Windows 內建的 tar，不用另外裝 7-Zip。
+#   powershell -ExecutionPolicy Bypass -File scripts\package.ps1                     # 包含 voices\ 裡所有聲音
 #   powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -Voices alice,bob # 只包這幾位
 #   -Compression store  不壓縮，最快（檔案比較大）
 #   -Compression small  壓得比較小，但要很久
@@ -40,7 +40,7 @@ if (-not $Out) { $Out = Join-Path $root ("dist\$name-" + (Get-Date -Format "yyyy
 New-Item -ItemType Directory -Force (Split-Path -Parent $Out) | Out-Null
 if (Test-Path $Out) { Remove-Item $Out }
 
-Write-Host "打包 $($Voices.Count) 位朋友：$($Voices -join '、')"
+Write-Host "打包 $($Voices.Count) 個聲音：$($Voices -join '、')"
 Write-Host "輸出：$Out（約 15 GB 的檔案，要等一段時間）"
 # tar 壓 7z 時會先把整包寫到暫存檔（約 10 GB），預設在 C 槽的 %TEMP%；改放到輸出檔旁邊
 $tmpDir = Join-Path (Split-Path -Parent $Out) "tmp"

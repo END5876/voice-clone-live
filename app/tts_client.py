@@ -78,7 +78,7 @@ class TTSClient:
 
     # ---------- 聲音切換 ----------
     def set_voice(self, voice):
-        # 朋友的權重用絕對路徑（API 的工作目錄不在這裡）；底模路徑照設定檔，相對於 GPT-SoVITS 資料夾
+        # 各聲音的權重用絕對路徑（API 的工作目錄不在這裡）；底模路徑照設定檔，相對於 GPT-SoVITS 資料夾
         gpt = str(voice.gpt_path.resolve()) if voice.gpt_path else self.cfg.base_gpt_weights
         sovits = str(voice.sovits_path.resolve()) if voice.sovits_path else self.cfg.base_sovits_weights
         cur_gpt, cur_sovits = self._loaded_weights
@@ -90,7 +90,7 @@ class TTSClient:
         self.voice = voice
 
     def forget_weights(self):
-        """朋友的模型檔被換掉時呼叫：下次 set_voice 即使路徑一樣也重新載入。"""
+        """聲音的模型檔被換掉時呼叫：下次 set_voice 即使路徑一樣也重新載入。"""
         self._loaded_weights = (None, None)
 
     def _load_weights(self, endpoint: str, path: str, voice):

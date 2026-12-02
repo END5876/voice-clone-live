@@ -1,7 +1,7 @@
 """voice-clone-live
 
 兩種模式，在網頁介面（預設 http://127.0.0.1:8765）或快捷鍵切換：
-  語音克隆：你講話 → Whisper → (LLM 整理句子) → GPT-SoVITS 朋友聲音 → VB-Cable → Discord
+  語音克隆：你講話 → Whisper → (LLM 整理句子) → GPT-SoVITS 合成選定的聲音 → VB-Cable → Discord
   即時變聲：你講話 → RVC 只換音色 → VB-Cable → Discord
 
 用法：
@@ -88,8 +88,13 @@ def main():
     try:
         player = Player(out_choice, None, cfg.audio.monitor_volume)
     except Exception as e:  # noqa: BLE001
-        startup_errors.append(f"打不開輸出裝置（送到 Discord 的那個）：{e}")
-        player = Player(None, None, cfg.audio.monitor_volume)
+        startup_errors.append(f"打不開輸出裝置（送到 Discord 的那個），改用系統預設：{e}")
+        try:
+            player = Player(None, None, cfg.audio.monitor_volume)
+        except Exception as e2:  # noqa: BLE001 — 這台電腦沒有任何播放裝置
+            startup_errors.append("找不到任何播放裝置，現在講話不會出聲。安裝 VB-CABLE 或插上耳機後，"
+                                  f"把這個程式關掉再開一次（{e2}）")
+            player = Player(out_choice, None, cfg.audio.monitor_volume, silent=True)
     player.monitor_device = prefs.get("monitor_device") or cfg.audio.monitor_device or "default"
     ctrl = Controller(
         cfg, voices, player,
@@ -107,9 +112,15 @@ def main():
         capture = AudioCapture(in_choice, cfg.audio.sample_rate)
         capture.start()
     except Exception as e:  # noqa: BLE001
-        startup_errors.append(f"打不開麥克風「{in_choice}」，改用系統預設：{e}")
         capture = AudioCapture(None, cfg.audio.sample_rate)
-        capture.start()
+        try:
+            if in_choice in (None, "", "default"):   # 本來就是系統預設，不用再試一次
+                raise e
+            startup_errors.append(f"打不開麥克風「{in_choice}」，改用系統預設：{e}")
+            capture.start()
+        except Exception as e2:  # noqa: BLE001 — 沒插麥克風：介面照樣開，錯誤顯示在介面上
+            startup_errors.append("找不到麥克風。插上麥克風後，把這個程式關掉再開一次"
+                                  f"（{e2}）")
     ctrl.capture = capture
     try:
         from app.audio_io import has_vb_cable
@@ -124,7 +135,7 @@ def main():
     ctrl.load_prefs()
     ctrl.start_voice_watch()
 
-    # 快捷鍵（打遊戲時不用切到瀏覽器）；朋友有增減時重新註冊
+    # 快捷鍵（打遊戲時不用切到瀏覽器）；聲音有增減時重新註冊
     hotkeys = Hotkeys(ctrl, cfg.hotkeys)
     hotkeys.register()
     ctrl.on_voices_changed = hotkeys.register_voices
@@ -172,7 +183,7 @@ class Hotkeys:
         self.register_voices()
 
     def register_voices(self):
-        """朋友的快捷鍵；同一個鍵設給兩個人或跟全域快捷鍵撞到時，只留第一個並提示。"""
+        """各聲音的快捷鍵；同一個鍵設給兩個聲音或跟全域快捷鍵撞到時，只留第一個並提示。"""
         if not self.kb:
             return
         with self._lock:
@@ -201,7 +212,7 @@ class Hotkeys:
 
 
 def _safe(fn, ctrl):
-    """快捷鍵觸發的錯誤（例如這位朋友沒有目前模式的素材）顯示在介面上，不要讓執行緒噴錯。"""
+    """快捷鍵觸發的錯誤（例如這個聲音沒有目前模式的素材）顯示在介面上，不要讓執行緒噴錯。"""
     def run(*a):
         try:
             fn(*a)

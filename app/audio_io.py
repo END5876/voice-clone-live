@@ -202,6 +202,7 @@ class AudioCapture:
         """執行中換麥克風；打不開就換回原本的並丟出錯誤。"""
         with self._lock:
             old_choice, old_device = self.choice, self.device
+            was_running = self._stream is not None     # 啟動時沒有麥克風的話，原本就沒在收音
             self.stop()
             try:
                 self.device = find_device(choice, "input")
@@ -209,7 +210,8 @@ class AudioCapture:
                 self.start()
             except Exception:
                 self.choice, self.device = old_choice, old_device
-                self.start()
+                if was_running:
+                    self.start()
                 raise
 
     def stop(self):
