@@ -13,6 +13,7 @@ class RVC:
         self.pth_path, self.index_path, self.config = pth_path, index_path, config
         self.tgt_sr = 40000
         self.net_g = object()
+        self.model, self.if_f0, self.version = object(), 1, "v2"
         self.cache_pitch = torch.zeros(1024, dtype=torch.long)
         self.cache_pitchf = torch.zeros(1024)
         self._up = Resample(16000, self.tgt_sr)
@@ -62,3 +63,64 @@ class LegacyRVC:
 
 
 legacy_module = types.SimpleNamespace(RVC=LegacyRVC)
+
+
+# ---------- 音檔轉換（官方整段推論 infer/modules/vc/pipeline.py）的假版本 ----------
+def _load_audio(path, sr):
+    """假的 infer.lib.audio.load_audio：只讀單聲道 16-bit wav，用線性內插換取樣率。"""
+    import wave
+
+    import numpy as np
+    with wave.open(str(path), "rb") as w:
+        assert w.getnchannels() == 1
+        src_sr = w.getframerate()
+        a = np.frombuffer(w.readframes(w.getnframes()), "<i2").astype(np.float32) / 32768
+    if src_sr != sr:
+        n = int(round(len(a) * sr / src_sr))
+        a = np.interp(np.arange(n) * src_sr / sr, np.arange(len(a)), a).astype(np.float32)
+    return a
+
+
+def _decode(path, sr, start=0.0, end=None):
+    """假的 decode_segment：整段讀進來再切。"""
+    a = _load_audio(path, sr)
+    a = a[int(round(start * sr)):]
+    return a[:int(round((end - start) * sr))] if end is not None else a
+
+
+uvr_calls = []
+
+
+def _uvr(wav_in, out_dir):
+    """假的 UVR5：「人聲」= 原音的一半音量，檔名照官方的規則。"""
+    import os
+    import wave
+
+    import numpy as np
+    uvr_calls.append(wav_in)
+    with wave.open(wav_in, "rb") as w:
+        sr = w.getframerate()
+        a = np.frombuffer(w.readframes(w.getnframes()), "<i2") // 2
+    out = os.path.join(out_dir, f"vocal_{os.path.basename(wav_in)}_10.wav")
+    with wave.open(out, "wb") as w:      # 跟官方一樣寫成立體聲
+        w.setnchannels(2), w.setsampwidth(2), w.setframerate(sr)
+        w.writeframes(np.repeat(a, 2).astype("<i2").tobytes())
+    return out
+
+
+class Pipeline:
+    """不變聲：把音訊升到模型取樣率、轉成 int16 回傳（跟真的一樣），並記下收到的參數。"""
+    last_args = None
+
+    def __init__(self, tgt_sr, config):
+        self.tgt_sr = tgt_sr
+
+    def pipeline(self, model, net_g, sid, audio, input_audio_path, times, f0_up_key, f0_method, file_index,
+                 index_rate, if_f0, filter_radius, tgt_sr, resample_sr, rms_mix_rate, version, protect, f0_file=None):
+        Pipeline.last_args = {"src": input_audio_path, "pitch": f0_up_key, "f0_method": f0_method, "index": file_index,
+                              "index_rate": index_rate, "rms_mix_rate": rms_mix_rate, "protect": protect}
+        out = Resample(16000, tgt_sr)(torch.from_numpy(audio)).numpy()
+        return (out * 32767).astype("int16")
+
+
+offline = types.SimpleNamespace(load_audio=_load_audio, Pipeline=Pipeline, decode=_decode, uvr=_uvr)

@@ -37,6 +37,7 @@ class RVCClient:
         self._sent_at: collections.deque[float] = collections.deque()
         self.rtt_ms = 0.0
         self.loaded_key: str | None = None
+        self.busy = False                 # 音檔轉換中：伺服器在忙，麥克風的音訊先丟掉
 
     # ---------- 連線 ----------
     @property
@@ -143,6 +144,29 @@ class RVCClient:
             self.ready = was_ready
         return self.info
 
+    def convert(self, src, dst, pitch: int | None = None, timeout: float = 1800, *, start: float | None = None,
+                end: float | None = None, uvr: bool = False, pre=None) -> dict:
+        """用目前載入的模型轉換整個音檔（src → dst wav）。pitch = None 用即時變聲目前的音高。轉換期間即時變聲暫停。
+        start / end（秒）只取一段、uvr 先去掉背景聲；pre 給路徑的話，剪好、去好背景聲的音檔存在那裡（調整音高用）。"""
+        if not self.ready:
+            raise RVCError("RVC 模型還沒載入")
+        self.busy = True
+        self._reset_acc()
+        params = {"src": str(Path(src).resolve()), "dst": str(Path(dst).resolve()), "pitch": pitch}
+        if start or end is not None or uvr:
+            params.update(start=start, end=end, uvr=bool(uvr), pre=str(Path(pre).resolve()) if pre else None)
+        try:
+            # 一定要絕對路徑：RVC 伺服器的工作目錄在 engines/rvc，不是本專案
+            return self._request("convert", params, timeout=timeout)
+        finally:
+            self.busy = False
+            self._reset_acc()
+            if self.sock:
+                try:
+                    self._request("reset", timeout=5)
+                except RVCError:
+                    pass
+
     def reset(self):
         self._reset_acc()
         if self.sock:
@@ -155,7 +179,7 @@ class RVCClient:
 
     def feed(self, frame: np.ndarray):
         """收音執行緒呼叫：累積到一個區塊就送出。"""
-        if not self.ready or not self.sock:
+        if not self.ready or not self.sock or self.busy:
             return
         block = int(self.info.get("block_16k", 4000))
         self._acc.append(frame)

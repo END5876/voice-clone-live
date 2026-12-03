@@ -16,6 +16,12 @@ $parent = Split-Path -Parent $root
 foreach ($need in "runtime\python.exe", "engines\gpt-sovits\runtime\python.exe", "engines\rvc\runtime\python.exe") {
     if (-not (Test-Path (Join-Path $root $need))) { throw "缺少 $need。先執行 scripts\build_runtime.ps1 和 scripts\copy_engines.ps1" }
 }
+if (-not (Test-Path (Join-Path $root "engines\rvc\assets\uvr5_weights\HP5_only_main_vocal.pth"))) {
+    throw "缺少去背景聲的模型。重新執行 scripts\copy_engines.ps1"
+}
+if (-not (Test-Path (Join-Path $root "engines\yt-dlp\yt-dlp.exe"))) {
+    throw "缺少 engines\yt-dlp\yt-dlp.exe（音效板從網址新增用）。先執行 scripts\get_ytdlp.ps1"
+}
 if (-not (Get-ChildItem (Join-Path $root "models\whisper") -Recurse -Filter "model.bin" -ErrorAction SilentlyContinue)) {
     throw "models\whisper 裡沒有 Whisper 模型。先執行一次 start.bat 並切到語音克隆，讓它下載完"
 }

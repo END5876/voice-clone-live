@@ -1,5 +1,5 @@
 ﻿# 把 GPT-SoVITS 和 RVC 整合包裡「推論需要」的部分複製到 engines\，讓整個專案可以整包搬到別台電腦。
-# 訓練用的底模、資料集、logs、uvr5、asr 都不帶。可以重複執行（robocopy 只複製有變動的檔案）。
+# 訓練用的底模、資料集、logs、asr 都不帶；UVR5 只帶音效板「去掉背景音樂」用的 HP5 一個模型。可以重複執行（robocopy 只複製有變動的檔案）。
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\copy_engines.ps1 `
 #       -GptSovits D:\Apps\GPT-SoVITS-v2pro-20250604 -Rvc D:\Apps\RVC
@@ -40,6 +40,8 @@ foreach ($d in "infer", "configs", "tools", "i18n", "assets\hubert", "assets\rmv
     Copy-Tree (Join-Path $Rvc $d) (Join-Path $dstR $d)
 }
 New-Item -ItemType Directory -Force (Join-Path $dstR "assets\weights"), (Join-Path $dstR "logs") | Out-Null
+# 音效板「去掉背景音樂」：UVR5 的 HP5_only_main_vocal（程式碼在 infer\ 裡已經帶了）
+Copy-Files (Join-Path $Rvc "assets\uvr5_weights") (Join-Path $dstR "assets\uvr5_weights") @("HP5_only_main_vocal.pth")
 
 Write-Host "完成。engines\ 大小："
 "{0:N1} GB" -f ((Get-ChildItem (Join-Path $root "engines") -Recurse -File | Measure-Object Length -Sum).Sum / 1GB)

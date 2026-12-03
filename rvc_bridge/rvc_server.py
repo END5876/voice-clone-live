@@ -19,6 +19,8 @@ import sys
 import tempfile
 import time
 import traceback
+import types
+import wave
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
@@ -40,6 +42,12 @@ DEFAULTS = {
     "extra_time": 2.5,
     "out_sr": 0,           # 0 = 模型取樣率
 }
+MAX_FILE_S = 20 * 60     # 音檔轉換最長 20 分鐘
+UVR_MODEL = "HP5_only_main_vocal"   # 去背景聲：只留主要人聲（官方 WebUI 的 UVR5 模型）
+UVR_AGG = 10                        # 人聲提取激進程度（WebUI 預設）
+PRE_SR = 44100                      # 剪片段、去背景聲用的取樣率（UVR5 模型吃 44.1 kHz）
+PROTECT = 0.33           # 保護子音與呼吸聲（官方 WebUI 預設）
+FILTER_RADIUS = 3        # 音高中值濾波（官方 WebUI 預設）
 HOT_KEYS = {"pitch", "formant", "index_rate", "f0method", "threshold", "rms_mix_rate"}
 BUFFER_KEYS = {"block_time", "crossfade_time", "extra_time", "out_sr"}
 
@@ -72,8 +80,60 @@ def ascii_safe(path: str, rvc_dir: str) -> str:
     return dst
 
 
+def read_wav(path: str) -> tuple[int, np.ndarray]:
+    """讀 16-bit wav（只用標準函式庫），多聲道混成單聲道 float32。"""
+    with wave.open(path, "rb") as w:
+        sr, ch = w.getframerate(), w.getnchannels()
+        if w.getsampwidth() != 2:
+            raise ValueError(f"只支援 16-bit wav：{path}")
+        a = np.frombuffer(w.readframes(w.getnframes()), "<i2").astype(np.float32) / 32768
+    return sr, (a.reshape(-1, ch).mean(axis=1) if ch > 1 else a)
+
+
+class NoAudio(ValueError):
+    pass
+
+
+def decode_segment(path: str, sr: int, start: float = 0.0, end: float | None = None) -> np.ndarray:
+    """用 av 解碼（各種格式都吃）成單聲道 float32，只取 start～end 秒（先跳到 start 附近，長影片不必整段解碼）。"""
+    import av
+    chunks, t0 = [], None
+    with av.open(path) as c:
+        st = next((x for x in c.streams if x.type == "audio"), None)
+        if st is None:
+            raise NoAudio("這個檔案裡沒有聲音")
+        if start > 0:
+            c.seek(int(start * av.time_base))    # 往前跳到最近的關鍵影格
+        rs = av.AudioResampler(format="flt", layout="mono", rate=sr)
+        for f in c.decode(st):
+            if end is not None and f.time is not None and f.time > end:
+                break
+            if t0 is None:
+                t0 = f.time if f.time is not None else 0.0
+            chunks += [o.to_ndarray().reshape(-1) for o in rs.resample(f)]
+        chunks += [o.to_ndarray().reshape(-1) for o in rs.resample(None)]
+    a = np.concatenate(chunks).astype(np.float32) if chunks else np.zeros(0, np.float32)
+    a = a[max(0, int(round((start - (t0 or 0.0)) * sr))):]
+    if end is not None:
+        a = a[:max(0, int(round((end - start) * sr)))]
+    return a
+
+
+def write_wav(path: str, pcm: np.ndarray, sr: int):
+    """寫成 16-bit 單聲道 wav（只用標準函式庫）。"""
+    if pcm.dtype != np.int16:
+        pcm = (np.clip(pcm.astype(np.float32), -1.0, 1.0) * 32767).astype(np.int16)
+    tmp = path + ".part"
+    with wave.open(tmp, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(int(sr))
+        w.writeframes(np.ascontiguousarray(pcm, dtype="<i2").tobytes())
+    os.replace(tmp, path)
+
+
 class Engine:
-    def __init__(self, rvc_dir: str, rvc_module=None, config=None):
+    def __init__(self, rvc_dir: str, rvc_module=None, config=None, offline=None):
         import torch
 
         self.torch = torch
@@ -89,6 +149,8 @@ class Engine:
             except ImportError:
                 from tools import rvc_for_realtime as rvc_module  # 舊版
         self.rvc_mod = rvc_module
+        self.offline = offline        # 音檔轉換用的官方整段推論（load_audio、Pipeline）；None = 用到時再 import
+        self._pipe = self._pipe_owner = None
         self.rvc = None
         self.p = dict(DEFAULTS)
         self.pth = self.index = ""
@@ -217,6 +279,120 @@ class Engine:
             self.setup_buffers()
         return self.info()
 
+    # ---------- 音檔轉換（照 WebUI「模型推理」的 vc_single，整段一次推論）----------
+    def _offline(self):
+        if self.offline is None:
+            from infer.lib.audio import load_audio
+            from infer.modules.vc.pipeline import Pipeline
+            os.environ.setdefault("rmvpe_root", "assets/rmvpe")
+            self.offline = types.SimpleNamespace(load_audio=load_audio, Pipeline=Pipeline,
+                                                 decode=decode_segment, uvr=self._uvr)
+        return self.offline
+
+    def _uvr(self, wav_in: str, out_dir: str) -> str:
+        """UVR5（官方 WebUI「人聲伴奏分離」那套）把人聲留下來，回傳人聲 wav 的路徑。用完就釋放顯存。"""
+        from infer.modules.uvr5.vr import AudioPre
+        weight = os.path.join(self.rvc_dir, "assets", "uvr5_weights", UVR_MODEL + ".pth")
+        if not os.path.isfile(weight):
+            raise ValueError("缺少去背景聲的模型（engines\\rvc\\assets\\uvr5_weights），把整包重新解壓一次")
+        pre = AudioPre(agg=UVR_AGG, model_path=weight, device=self.device, is_half=self.config.is_half)
+        try:
+            pre._path_audio_(wav_in, None, out_dir, "wav")
+        finally:
+            del pre.model
+            if self.torch.cuda.is_available():
+                self.torch.cuda.empty_cache()
+        return os.path.join(out_dir, f"vocal_{os.path.basename(wav_in)}_{UVR_AGG}.wav")
+
+    def _prepare(self, src: str, dst: str, params: dict) -> str:
+        """剪片段、去背景聲，結果寫成 44.1 kHz wav，回傳它的路徑（之後調整音高就拿它重新轉換）。"""
+        off = self._offline()
+        start = max(0.0, float(params.get("start") or 0))
+        end = float(params["end"]) if params.get("end") not in (None, "") else None
+        if end is not None and end <= start:
+            raise ValueError("結束時間要比開始時間晚")
+        t0 = time.perf_counter()
+        try:
+            a = np.asarray(off.decode(src, PRE_SR, start, end), dtype=np.float32)
+        except NoAudio as e:
+            raise ValueError(str(e)) from e
+        except Exception as e:  # noqa: BLE001
+            raise ValueError("讀不了這個檔案，換成 wav、mp3 或 m4a 再試") from e
+        if len(a) == 0:
+            raise ValueError("這段沒有聲音，開始時間是不是超過影片長度了？")
+        if len(a) / PRE_SR > MAX_FILE_S:
+            raise ValueError(f"太長了（{len(a) / PRE_SR / 60:.0f} 分鐘），一次最多 {MAX_FILE_S // 60} 分鐘，"
+                             "填開始、結束時間只取一段")
+        pre = params.get("pre") or dst + ".pre.wav"
+        write_wav(pre, a, PRE_SR)
+        if params.get("uvr"):
+            work = dst + ".uvr"
+            shutil.rmtree(work, ignore_errors=True)
+            os.makedirs(work, exist_ok=True)
+            try:
+                vocal = off.uvr(pre, work)
+                sr, v = read_wav(vocal)
+            finally:
+                shutil.rmtree(work, ignore_errors=True)
+            if not np.abs(v).max() > 0.01:
+                raise ValueError("去掉背景聲之後幾乎沒有人聲，這段可能只有音樂。關掉「去掉背景音樂」再試")
+            write_wav(pre, v, sr)
+            log(f"去背景聲完成：{len(v) / sr:.1f} 秒，用了 {time.perf_counter() - t0:.1f} 秒")
+        return pre
+
+    def convert(self, params: dict) -> dict:
+        """把 src 音檔用目前載入的模型轉換，寫成 dst（wav）。pitch 沒給就用即時變聲目前的音高。
+        直接沿用即時變聲已經載入的 HuBERT、合成器、RMVPE，不多佔顯存。"""
+        if not self.ready or self.rvc is None:
+            raise RuntimeError("還沒載入模型")
+        src, dst = params.get("src") or "", params.get("dst") or ""
+        if not os.path.isfile(src):
+            raise FileNotFoundError(f"找不到音檔：{src}")
+        off = self._offline()
+        t0 = time.perf_counter()
+        pre = None
+        if params.get("uvr") or params.get("start") or params.get("end") not in (None, ""):
+            pre = src = self._prepare(src, dst, params)
+        try:
+            audio = np.asarray(off.load_audio(src, 16000), dtype=np.float32)
+        except Exception as e:  # noqa: BLE001
+            raise ValueError("讀不了這個檔案，換成 wav、mp3 或 m4a 再試") from e
+        seconds = len(audio) / 16000
+        if seconds < 0.5 or not np.abs(audio).max() > 1e-4:
+            raise ValueError("這個檔案沒有聲音，或太短（至少要 0.5 秒）")
+        if seconds > MAX_FILE_S:
+            raise ValueError(f"檔案太長（{seconds / 60:.0f} 分鐘），一次最多 {MAX_FILE_S // 60} 分鐘，先剪短再轉")
+        peak = np.abs(audio).max() / 0.95
+        if peak > 1:
+            audio = audio / peak
+
+        rvc = self.rvc
+        if self._pipe_owner is not rvc:
+            self._pipe = off.Pipeline(rvc.tgt_sr, self.config)
+            self._pipe_owner = rvc
+        if getattr(rvc, "model_rmvpe", None) is not None:   # 即時變聲已經載入過就共用
+            self._pipe.model_rmvpe = rvc.model_rmvpe
+        f0m = "pm" if self.p["f0method"] == "pm" else "rmvpe"  # 整段推論用最準的；fcpe 不是每版都有
+        index_rate = float(self.p["index_rate"]) if self.index else 0.0
+        pitch = int(params["pitch"]) if params.get("pitch") is not None else int(self.p["pitch"])
+        times = [0, 0, 0]
+        out = self._pipe.pipeline(
+            rvc.model, rvc.net_g, 0, audio, src, times, pitch, f0m,
+            self.index if index_rate else "", index_rate, rvc.if_f0, FILTER_RADIUS, rvc.tgt_sr, 0,
+            float(self.p["rms_mix_rate"]), rvc.version, PROTECT, None)
+        if self._pipe is not None and getattr(self._pipe, "model_rmvpe", None) is not None:
+            rvc.model_rmvpe = self._pipe.model_rmvpe       # 反過來也共用，即時變聲不必再載一次
+        out = np.asarray(out)
+        if out.size == 0:
+            raise RuntimeError("轉換結果是空的，詳細錯誤請看紀錄")
+        write_wav(dst, out, rvc.tgt_sr)
+        elapsed = time.perf_counter() - t0
+        log(f"音檔轉換完成：{seconds:.1f} 秒的音檔，用了 {elapsed:.1f} 秒（音高 {pitch:+d}，{f0m}）")
+        if pre and not params.get("pre"):
+            os.remove(pre)
+        return {"seconds": round(seconds, 2), "sr": rvc.tgt_sr, "elapsed": round(elapsed, 2), "pitch": pitch,
+                "pre": pre if params.get("pre") else None}
+
     # ---------- 每個區塊（照 realtime_gui.audio_callback）----------
     def process(self, x16: np.ndarray) -> np.ndarray:
         torch, F = self.torch, self.torch.nn.functional
@@ -303,6 +479,8 @@ def handle_client(conn: socket.socket, engine: Engine):
                     if engine.rvc is None:
                         raise RuntimeError("還沒載入模型")
                     result = engine.set_params(msg.get("params", {}))
+                elif cmd == "convert":
+                    result = engine.convert(msg.get("params", {}))
                 elif cmd == "reset":
                     if engine.rvc is not None:
                         engine.reset()

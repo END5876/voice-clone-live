@@ -2,12 +2,19 @@
 
   clone（語音克隆）：麥克風 → Segmenter → Whisper →（LLM 整理句子）→ GPT-SoVITS → 播放
   rvc  （即時變聲）：麥克風 → RVC 橋接伺服器 → 播放
+  另外「轉換音檔」：使用者上傳的音檔 → RVC 橋接伺服器整段推論 → 存成音效板的一顆按鈕
+  音效板：按下按鈕 → player.play_fx() 混進送到 Discord 的輸出（兩種模式都能用）
+  輸出方式「存成音檔」（output = "file"）：不播放，產生的聲音存進 data/takes 給使用者下載
+    clone：每一句（講的或打字的）不串流、整段合成 → 存檔
+    rvc  ：按著錄一段（Segmenter 強制按住說話，最長 RECORD_MAX_S）→ RVC 整段推論 → 存檔（留著原始錄音）
 """
 from __future__ import annotations
 
 import collections
 import json
 import queue
+import re
+import shutil
 import threading
 import time
 import traceback
@@ -24,6 +31,31 @@ RVC_VOICE_KEYS = {"pitch", "formant", "index_rate"}
 RVC_GLOBAL_KEYS = {"f0method", "threshold", "rms_mix_rate", "block_time"}
 # 說的語言：同時決定 Whisper 辨識語言與 GPT-SoVITS 的 text_lang（zh、ja 在 GPT-SoVITS 裡可以夾英文）
 LANGUAGES = ("zh", "en", "ja", "ko", "yue", "auto")
+GLOBAL_HOTKEYS = ("ptt_key", "toggle_mode", "next_voice", "cancel", "toggle_rewrite")   # 介面上的順序
+OUTPUTS = ("live", "file")     # 即時播放 / 存成音檔
+RECORD_MAX_S = 600             # 即時變聲「存成音檔」一段最長 10 分鐘
+UVR_MODEL = "HP5_only_main_vocal"   # 去背景聲用的 UVR5 模型（跟 rvc_bridge/rvc_server.py 的同名常數一致）
+
+
+def parse_time(v, label: str = "時間") -> float | None:
+    """新增音效的片段時間：接受秒數（"75"、"7.5"）或「分:秒」「時:分:秒」（"1:15"、"1:02:03"）。空的回傳 None。"""
+    if v is None or (isinstance(v, str) and not v.strip()):
+        return None
+    if isinstance(v, (int, float)):
+        sec = float(v)
+    else:
+        parts = v.strip().replace("：", ":").split(":")
+        try:
+            if len(parts) > 3 or any(not p.strip() for p in parts):
+                raise ValueError
+            sec = 0.0
+            for p in parts:
+                sec = sec * 60 + float(p)
+        except ValueError:
+            raise ValueError(f"{label}看不懂，寫成 1:23 或 83（秒）") from None
+    if sec < 0 or sec != sec:
+        raise ValueError(f"{label}不能是負的")
+    return sec
 
 
 def read_prefs(path) -> dict:
@@ -36,12 +68,14 @@ def read_prefs(path) -> dict:
 
 class Controller:
     def __init__(self, cfg, voices, player, *, stt_factory, tts, rvc_factory, rewriter=None, emit=None,
-                 engines=None, prefs_path=None):
+                 engines=None, prefs_path=None, sounds=None, takes=None):
         self.cfg, self.voices, self.player = cfg, voices, player
         self.prefs_path = Path(prefs_path) if prefs_path else None   # 介面上的個人偏好（裝置、監聽）
         self.capture = None                        # main.py 設定；換麥克風用
         self.engines = engines or {}               # {"gsv": Engine, "rvc": Engine}，沒有就走手動 .bat
         self.on_voices_changed = None              # main.py 用來重新註冊快捷鍵
+        self.on_hotkeys_changed = None             # 介面上改了快捷鍵時，main.py 全部重新註冊
+        self._hotkeys_paused_until = 0.0           # 介面上正在錄新的快捷鍵時暫停，不然按下去就觸發了
         self._voice_lock = threading.RLock()
         self.stt_factory, self.tts, self.rewriter = stt_factory, tts, rewriter
         self._emit_cb = emit or (lambda ev: None)
@@ -55,6 +89,15 @@ class Controller:
         self.setup_done = False                     # 第一次使用的設定引導做完了沒（存在 prefs.json）
         self.preview_factory = None                 # 「試一句」的播放裝置；None = player.OneOff，測試時換成假的
         self._preview_out = None
+        self.sounds = sounds                        # 音效板（app/sounds.SoundBank）；None = 不存
+        self.fx_playing: str | None = None          # 正在播的音效 id
+        self.takes = takes                          # 「存成音檔」產生的檔案（SoundBank，data/takes）；None = 不存
+        self.output = "live"                        # live = 即時播放、file = 存成音檔（不記住，重開回到即時播放）
+        self.takes_pending = 0                      # 錄好、還在轉換的段數
+        self._fx_token = 0
+        self.convert_state: dict = {}               # 轉換音檔：state = running / done / fail，結果檔在 "path"
+        self._convert_seq = 0
+        self._source: Path | None = None             # 網址下載好、等裁剪的音檔
         self.backends = {"stt": "unloaded", "gsv": "unknown", "rvc": "unknown"}
         self.logs: collections.deque[dict] = collections.deque(maxlen=150)
         self.rvc_stats: dict = {}
@@ -110,6 +153,7 @@ class Controller:
             "voice_problems": [{"key": k, "text": t} for k, t in self.voices.problems.items()],
             "backends": dict(self.backends),
             "engines": {k: k in self.engines for k in ("gsv", "rvc")},   # 引擎資料夾在不在（決定提示怎麼寫）
+            "tools": self.tool_status(),
             "rvc_info": {k: self.rvc.info.get(k) for k in ("sr", "model_sr", "block_time", "f0methods")} if self.rvc.info else {},
             "rvc_stats": self.rvc_stats,
             "settings": {
@@ -131,6 +175,7 @@ class Controller:
                 "threshold": c.rvc.threshold,
                 "rms_mix_rate": c.rvc.rms_mix_rate,
                 "block_time": c.rvc.block_time,
+                "output": self.output,
                 "monitor": getattr(self.player, "monitor", None) is not None,
                 "monitor_volume": getattr(self.player, "monitor_volume", 0.6),
                 "main_volume": getattr(self.player, "main_volume", 1.0),
@@ -150,7 +195,12 @@ class Controller:
                 "discord_label": self._discord_label(),
                 "test": dict(self.cable_test),
             },
-            "hotkeys": c.hotkeys.model_dump(),
+            "hotkeys": self.global_hotkeys(),
+            "convert": dict(self.convert_state),
+            "sounds": self.sounds.summary() if self.sounds else [],
+            "fx_playing": self.fx_playing,
+            "takes": self.takes.summary() if self.takes else [],
+            "takes_pending": self.takes_pending,
             "logs": list(self.logs)[-60:],
         }
 
@@ -171,7 +221,13 @@ class Controller:
             except queue.Full:
                 pass
         elif self.mode == "rvc":
-            self.rvc.feed(frame)
+            if self.output == "file":
+                try:
+                    self.seg_frames.put_nowait(frame)
+                except queue.Full:
+                    pass
+            else:
+                self.rvc.feed(frame)
 
     def _level_loop(self):
         while True:
@@ -211,6 +267,7 @@ class Controller:
             self.pipeline.cancel_current(quiet=True)
         self.segmenter.ui_pressed.clear()
         self.mode = mode
+        self._apply_output()
         self._pick_voice_for(mode)
         self.log("info", f"切換到「{MODE_NAMES[mode]}」模式")
         self.set_status("loading")
@@ -255,7 +312,38 @@ class Controller:
         return self.backends["rvc"] != "ready"
 
     def _idle_status(self):
-        return "converting" if self.mode == "rvc" else "idle"
+        return "converting" if self.mode == "rvc" and self.output == "live" else "idle"
+
+    # ================= 輸出方式：即時播放 / 存成音檔 =================
+    def _apply_output(self):
+        """即時變聲的「存成音檔」要用斷句器錄音：一律按著錄、可以錄比較長。"""
+        rec = self.mode == "rvc" and self.output == "file"
+        self.segmenter.force_ptt = rec
+        self.segmenter.max_s = RECORD_MAX_S if rec else None
+        if rec:
+            self.segmenter.start()
+
+    def set_output(self, out: str):
+        if out not in OUTPUTS:
+            raise ValueError("輸出方式只能是 live 或 file")
+        if out == self.output:
+            return
+        if out == "file" and self.takes is None:
+            raise ValueError("存成音檔沒有啟用")
+        self.output = out
+        self.segmenter.ui_pressed.clear()
+        if self.pipeline:
+            self.pipeline.cancel_current(quiet=True)
+        self.player.clear()
+        self._apply_output()
+        if out == "file":
+            self.log("info", "改成存成音檔：產生的聲音不會送到 Discord，存在「音檔」可以下載")
+        else:
+            self.log("info", "改回即時播放")
+            if self.mode == "rvc" and self.rvc.ready:
+                self._job(self.rvc.reset)        # 丟掉錄音前累積的半個區塊
+        if self.status not in ("loading", "error"):
+            self.set_status(self._idle_status())
 
     def _ensure_engine(self, key: str):
         """需要的引擎沒在跑就自動啟動並等它好（第一次載入模型要幾十秒）。"""
@@ -374,6 +462,8 @@ class Controller:
 
     # ================= 熱插拔 =================
     def start_voice_watch(self, interval: float = 1.5):
+        with self._voice_lock:
+            self.assign_hotkeys()
         def loop():
             while True:
                 time.sleep(interval)
@@ -398,6 +488,9 @@ class Controller:
                 self.log("info", f"移除了 {names(changes['removed'])}")
         for k in changes.get("failed", []):
             self.log("error", f"{k} 不能用：{self.voices.problems.get(k, '')}")
+        if changes.get("added") or changes.get("updated"):
+            with self._voice_lock:
+                self.assign_hotkeys(new=changes.get("added", []) + changes.get("updated", []))
         cur = self.voices.current_key
         touched = set(changes.get("updated", [])) | set(changes.get("removed", []))
         if self.rvc.loaded_key in touched:
@@ -459,6 +552,8 @@ class Controller:
         if self.pipeline and self.mode == "clone":
             self.pipeline.cancel_current()
         self.player.clear()
+        if self.fx_playing:
+            self.stop_sound()
 
     def say(self, text: str):
         text = (text or "").strip()
@@ -469,7 +564,7 @@ class Controller:
         cur = self.voices.current
         if not cur or not cur.has_gsv:
             raise ValueError(f"{cur.name if cur else '目前沒有選聲音，'}沒有語音克隆素材")
-        self.pipeline.say(text)
+        self.pipeline.say(text, save=self._save_clone_take if self.output == "file" else None)
 
     # ================= 第一次使用的設定引導 =================
     def set_setup_done(self, done: bool):
@@ -512,6 +607,358 @@ class Controller:
         if self._preview_out is out:
             self._preview_out = None
             self.emit({"type": "preview", "state": "done" if ok else "fail", "text": err})
+
+    # ================= 轉換音檔 =================
+    def tool_status(self) -> dict:
+        """音效板的選用工具在不在：url = yt-dlp（從網址新增）、uvr = UVR5 模型（去掉背景音樂）。"""
+        from . import ytdl
+        uvr = Path(self.cfg.engines.rvc_dir) / "assets" / "uvr5_weights" / f"{UVR_MODEL}.pth"
+        return {"url": ytdl.exe() is not None, "uvr": uvr.is_file()}
+
+    def _convert_opts(self, start, end, uvr: bool) -> dict:
+        """新增音效的共用檢查：模式、聲音、片段時間、去背景聲。回傳要給 RVCClient.convert 的選項。"""
+        if self.convert_state.get("state") == "running":
+            raise ValueError("上一個音檔還在轉換，等它做完再試")
+        if self.mode != "rvc":
+            raise ValueError("先切到「即時變聲」再轉換音檔")
+        v = self.voices.current
+        if not v or not v.has_rvc:
+            raise ValueError("目前的聲音沒有即時變聲模型，換一個聲音再試")
+        start = parse_time(start, "開始時間")
+        end = parse_time(end, "結束時間")
+        if start is not None and end is not None and end <= start:
+            raise ValueError("結束時間要比開始時間晚")
+        if uvr and not self.tool_status()["uvr"]:
+            raise ValueError("缺少去背景聲的模型（engines\\rvc\\assets\\uvr5_weights），把整包重新解壓一次")
+        if not uvr and start is None and end is None:
+            return {}
+        return {"start": start, "end": end, "uvr": bool(uvr)}
+
+    def convert_file(self, src, name: str = "", start=None, end=None, uvr: bool = False):
+        """用目前的聲音（RVC）轉換一整個音檔，做完存成音效板的按鈕。進度放在 snapshot()["convert"]。
+        start / end（秒或 "1:23"）只取一段；uvr = 先用 UVR5 去掉背景音樂。"""
+        opts = self._convert_opts(start, end, uvr)
+        v = self.voices.current
+        src = Path(src)
+        if self._source is not None and self._source != src:
+            self._drop_source()                 # 下載好還沒剪的那個不要了
+        self._convert_seq += 1
+        self.convert_state = {"state": "running", "id": self._convert_seq, "name": name or src.name,
+                              "voice": v.name, "started": time.time(), "stage": "convert", "uvr": bool(uvr)}
+        self.log("info", f"開始轉換音檔「{self.convert_state['name']}」，轉換時即時變聲會暫停")
+        self.push_state()
+        self._job(self._run_convert, src, v.key, self._convert_seq, None, None, opts)
+
+    def convert_url(self, url: str, work):
+        """從網址新增音效，第一步：yt-dlp 只下載聲音（自己的執行緒，不卡住換聲音）。
+        下載好之後狀態變成 ready，等使用者在介面上裁剪、試聽，再呼叫 convert_source() 轉換。"""
+        from . import ytdl
+        if self.convert_state.get("state") == "running":
+            raise ValueError("上一個音檔還在轉換，等它做完再試")
+        url = (url or "").strip()
+        if not ytdl.is_url(url):
+            raise ValueError("這不是網址，貼 http 開頭的影片網址")
+        if not self.tool_status()["url"]:
+            raise ValueError("缺少下載工具（engines\\yt-dlp\\yt-dlp.exe），把整包重新解壓一次")
+        self._drop_source()
+        self._convert_seq += 1
+        self.convert_state = {"state": "running", "id": self._convert_seq, "name": url, "started": time.time(),
+                              "stage": "download", "progress": 0, "title": True}
+        self.log("info", "開始下載影片的聲音")
+        self.push_state()
+        threading.Thread(target=self._run_download, args=(url, Path(work), self._convert_seq),
+                         name="ytdl", daemon=True).start()
+
+    def _run_download(self, url: str, work: Path, seq: int):
+        from . import ytdl
+        last = [0.0]
+
+        def progress(p: float):
+            if self.convert_state.get("id") != seq or time.time() - last[0] < 0.5:
+                return
+            last[0] = time.time()
+            self.convert_state = {**self.convert_state, "progress": round(p, 1)}
+            self.push_state()
+
+        try:
+            path, title, duration = ytdl.download(url, work, progress,
+                                                  log=lambda t: print("[yt-dlp]", t, flush=True))
+        except Exception as e:  # noqa: BLE001
+            if not isinstance(e, ytdl.DownloadError):
+                traceback.print_exc()
+            text = str(e) if isinstance(e, ytdl.DownloadError) else f"下載失敗：{e}"
+            if self.convert_state.get("id") == seq:
+                self.convert_state = {**self.convert_state, "state": "fail", "text": text}
+            self.log("error", text)
+            self.push_state()
+            return
+        if self.convert_state.get("id") != seq:
+            path.unlink(missing_ok=True)
+            return
+        self._source = path
+        self.convert_state = {"state": "ready", "id": seq, "name": title, "duration": duration, "title": True,
+                              "src_id": f"{seq}-{path.suffix.lstrip('.')}"}
+        self.log("info", f"下載好了：「{title}」，選好要哪一段再加入")
+        self.push_state()
+
+    def source_path(self) -> Path | None:
+        """下載好、等裁剪的音檔（介面試聽用）。"""
+        p = self._source
+        return p if self.convert_state.get("state") == "ready" and p and p.is_file() else None
+
+    def convert_source(self, start=None, end=None, uvr: bool = False):
+        """從網址新增音效，第二步：用介面上選的那一段（＋選用的去背景聲）轉換，存進音效板。"""
+        src = self.source_path()
+        if src is None:
+            raise ValueError("下載的檔案不見了，重新貼一次網址")
+        opts = self._convert_opts(start, end, uvr)
+        v = self.voices.current
+        st = self.convert_state
+        self._source = None
+        self.convert_state = {"state": "running", "id": st["id"], "name": st["name"], "voice": v.name,
+                              "started": time.time(), "stage": "convert", "uvr": bool(uvr), "title": True}
+        self.log("info", f"開始轉換「{st['name']}」，轉換時即時變聲會暫停")
+        self.push_state()
+        self._job(self._run_convert, src, v.key, st["id"], None, None, opts)
+
+    def discard_source(self):
+        """不要了：刪掉下載好、還沒轉換的音檔。"""
+        if self.convert_state.get("state") == "ready":
+            self.convert_state = {}
+        self._drop_source()
+        self.push_state()
+
+    def _drop_source(self):
+        if self._source is not None:
+            self._source.unlink(missing_ok=True)
+            self._source = None
+
+    def repitch_sound(self, sid: str, pitch: int):
+        """事後調整音高：拿原始音檔、用當初的聲音重新轉換，換掉這顆按鈕的聲音（兩種模式都可以）。"""
+        if self.sounds is None:
+            raise ValueError("音效板沒有啟用")
+        if self.convert_state.get("state") == "running":
+            raise ValueError("上一個音檔還在轉換，等它做完再試")
+        d = self.sounds.get(sid)
+        src = self.sounds.src_path(sid)
+        if src is None:
+            raise ValueError("這個音效沒有留原始音檔，不能調整音高。把原本的音檔重新加入一次")
+        v = self.voices.voices.get(d.get("voice_key") or "")
+        if v is None or not v.has_rvc:
+            raise ValueError(f"當初用的聲音「{d.get('voice') or d.get('voice_key')}」已經不在了，不能重新轉換")
+        pitch = max(-24, min(24, int(pitch)))
+        self._convert_seq += 1
+        self.convert_state = {"state": "running", "id": self._convert_seq, "name": d["name"], "voice": v.name,
+                              "started": time.time(), "repitch": sid, "pitch": pitch}
+        self.log("info", f"用音高 {pitch:+d} 重新轉換「{d['name']}」")
+        self.push_state()
+        self._job(self._run_convert, src, v.key, self._convert_seq, sid, pitch)
+
+    def _load_rvc_voice(self, key: str):
+        """轉換音檔用：確保 RVC 引擎連上、載入指定的聲音（不一定是目前選的）。"""
+        if not self.rvc.connected:
+            self._ensure_engine("rvc")
+            try:
+                self.rvc.connect()
+            except Exception as e:
+                self.backends["rvc"] = "down"
+                raise RuntimeError(f"{e}，{self._engine_hint('rvc')}") from e
+        if self.rvc.loaded_key != key or not self.rvc.ready:
+            self.rvc.load(self.voices.voices[key], out_sr=self.player.output_sr)
+
+    def _run_convert(self, src: Path, key: str, seq: int, sid: str | None = None, pitch: int | None = None,
+                     opts: dict | None = None):
+        st = self.convert_state
+        pre = src.with_name("pre.wav") if opts else None     # 剪好、去好背景聲的音檔，留著給「調整音高」用
+        try:
+            self._load_rvc_voice(key)
+            dst = src.with_name(f"{sid}.out.wav" if sid else "out.wav")
+            dst.unlink(missing_ok=True)
+            info = self.rvc.convert(src, dst, pitch, **opts, pre=pre) if opts else self.rvc.convert(src, dst, pitch)
+        except Exception as e:  # noqa: BLE001
+            traceback.print_exc()
+            # 伺服器回傳「ValueError: 讀不了…」這種格式，給使用者看的時候拿掉類別名稱
+            text = re.sub(r"^(ValueError|FileNotFoundError|RuntimeError|RVCError): ", "", str(e))
+            if self.convert_state is st:
+                self.convert_state = {**st, "state": "fail", "text": text}
+            self.log("error", f"音檔轉換失敗：{text}")
+            return
+        finally:
+            self._restore_live_voice()
+        if sid:
+            try:
+                if self.fx_playing == sid:
+                    self.stop_sound()
+                self.sounds.replace_audio(sid, dst, info.get("pitch", pitch))
+            except Exception as e:  # noqa: BLE001
+                traceback.print_exc()
+                self.convert_state = {**st, "state": "fail", "text": f"重新轉換好了但存不進去：{e}"}
+                self.log("error", self.convert_state["text"])
+                return
+            finally:
+                dst.unlink(missing_ok=True)
+            self.convert_state = {**st, "state": "done", "sound": sid}
+            self.log("info", f"「{st['name']}」已改成音高 {info.get('pitch', pitch):+d}")
+            return
+        sound = None
+        if self.sounds is not None:
+            try:
+                name = st.get("name") or "音效"
+                keep = pre if pre and pre.is_file() else src
+                sound = self.sounds.add(dst, name if st.get("title") else Path(name).stem, st.get("voice", ""),
+                                        voice_key=key, pitch=info.get("pitch"), src=keep)
+            except Exception as e:  # noqa: BLE001
+                traceback.print_exc()
+                self.convert_state = {**st, "state": "fail", "text": f"轉換好了但存不進音效板：{e}"}
+                self.log("error", self.convert_state["text"])
+                return
+            finally:
+                for f in (dst, src, pre):
+                    if f:
+                        f.unlink(missing_ok=True)
+        if self.convert_state is st and st.get("id") == seq:
+            self.convert_state = {**st, "state": "done", "sound": sound and sound["id"],
+                                  "seconds": info.get("seconds"), "elapsed": info.get("elapsed")}
+        self.log("info", f"音檔轉換完成（{info.get('seconds', 0):.0f} 秒的音檔，用了 {info.get('elapsed', 0):.0f} 秒）"
+                         + (f"，已加入音效板「{sound['name']}」" if sound else ""))
+
+    def _restore_live_voice(self):
+        """轉換時為了用別的聲音而換了模型：即時變聲模式下換回目前選的聲音。"""
+        if self.mode == "rvc" and self.rvc.connected and self.rvc.loaded_key != self.voices.current_key:
+            try:
+                self._activate_rvc()
+            except Exception as e:  # noqa: BLE001
+                self.log("error", f"換回 {self.voices.current.name if self.voices.current else '目前的聲音'} 失敗：{e}")
+
+    # ================= 音效板 =================
+    def play_sound(self, sid: str):
+        """播到送給 Discord 的輸出（側音開著自己也聽得到）。正在播同一個就停掉。"""
+        if self.sounds is None:
+            raise ValueError("音效板沒有啟用")
+        if self.fx_playing == sid:
+            self.stop_sound()
+            return
+        sr, pcm = self.sounds.load(sid)
+        self.player.play_fx(sr, pcm)
+        self._fx_token += 1
+        self.fx_playing = sid
+        self.push_state()
+        threading.Thread(target=self._watch_fx, args=(self._fx_token,), name="fx-watch", daemon=True).start()
+
+    def _watch_fx(self, token: int):
+        time.sleep(0.1)
+        while self._fx_token == token and self.player.fx_playing:
+            time.sleep(0.05)
+        if self._fx_token == token and self.fx_playing:
+            self.fx_playing = None
+            self.push_state()
+
+    def stop_sound(self):
+        self._fx_token += 1
+        self.player.stop_fx()
+        if self.fx_playing:
+            self.fx_playing = None
+            self.push_state()
+
+    def rename_sound(self, sid: str, name: str):
+        self.sounds.rename(sid, name)
+        self.push_state()
+
+    def delete_sound(self, sid: str) -> dict:
+        if self.fx_playing == sid:
+            self.stop_sound()
+        d = self.sounds.remove(sid)
+        self.push_state()
+        return d
+
+    def restore_sound(self, sid: str) -> dict:
+        d = self.sounds.restore(sid)
+        self.push_state()
+        return d
+
+    # ================= 存成音檔 =================
+    def _save_clone_take(self, sr: int, pcm: np.ndarray, text: str, voice, seq: int):
+        """Pipeline 的 TTS 執行緒呼叫：語音克隆整段合成好的一句，存起來給使用者下載。"""
+        from .sounds import NAME_MAX, write_wav
+        if self.takes is None:
+            return
+        tmp = self.takes.tmp_path()
+        try:
+            write_wav(tmp, sr, pcm)
+            name = " ".join(text.split())[:NAME_MAX] or "音檔"
+            item = self.takes.add(tmp, name, voice.name if voice else "", voice_key=voice.key if voice else "",
+                                  kind="clone", text=text)
+        finally:
+            tmp.unlink(missing_ok=True)
+        self.log("saved", f"已存成音檔（{item['seconds']:.1f} 秒）", seq=seq, take=item["id"],
+                 seconds=item["seconds"], voice=item["voice"])
+        self.push_state()
+
+    def _record_rvc(self, utt):
+        """即時變聲「存成音檔」：錄好的一段排進背景工作，用目前的聲音整段轉換（品質比即時的好）。"""
+        from .sounds import write_wav
+        if self.takes is None:
+            return
+        v = self.voices.current
+        if not v or not v.has_rvc:
+            self.log("error", "目前的聲音沒有即時變聲模型，換一個聲音再錄")
+            return
+        src = self.takes.tmp_path()
+        write_wav(src, self.cfg.audio.sample_rate, utt.audio)
+        name = f"錄音 {time.strftime('%H.%M.%S')}"
+        self.takes_pending += 1
+        self.log("info", f"錄好了（{utt.duration:.1f} 秒），用 {v.name} 的聲音轉換中")
+        self.push_state()
+        self._job(self._run_take_rvc, src, v.key, name)
+
+    def _run_take_rvc(self, src: Path, key: str, name: str):
+        dst = self.takes.tmp_path()
+        try:
+            v = self.voices.voices.get(key)
+            if v is None or not v.has_rvc:
+                raise ValueError("錄音用的聲音已經不在了")
+            self._load_rvc_voice(key)
+            info = self.rvc.convert(src, dst)
+            item = self.takes.add(dst, name, v.name, voice_key=key, pitch=info.get("pitch"), src=src, kind="rvc")
+            self.log("info", f"已存成音檔「{item['name']}」（{item['seconds']:.1f} 秒）")
+        except Exception as e:  # noqa: BLE001
+            traceback.print_exc()
+            text = re.sub(r"^(ValueError|FileNotFoundError|RuntimeError|RVCError): ", "", str(e))
+            self.log("error", f"錄音轉換失敗：{text}")
+        finally:
+            self.takes_pending = max(0, self.takes_pending - 1)
+            for f in (dst, src):        # 成功時 src 已經搬進去當原始音檔
+                f.unlink(missing_ok=True)
+            self._restore_live_voice()
+
+    def take_to_sound(self, tid: str) -> dict:
+        """把產生的音檔複製一份到音效板（變成一顆可以播到 Discord 的按鈕）。"""
+        if self.sounds is None or self.takes is None:
+            raise ValueError("音效板沒有啟用")
+        d = self.takes.get(tid)
+        src = self.takes.src_path(tid)
+        tmp_src = None
+        if src is not None:                     # 即時變聲的錄音：原始錄音一起帶過去，之後可以調整音高
+            tmp_src = self.sounds.tmp_path(src.suffix)
+            shutil.copyfile(src, tmp_src)
+        try:
+            item = self.sounds.add(self.takes.path(tid), d["name"], d.get("voice", ""), voice_key=d.get("voice_key", ""),
+                                   pitch=d.get("pitch"), src=tmp_src, kind=d.get("kind", ""))
+        finally:
+            if tmp_src is not None:
+                tmp_src.unlink(missing_ok=True)
+        self.push_state()
+        return item
+
+    def delete_take(self, tid: str) -> dict:
+        d = self.takes.remove(tid)
+        self.push_state()
+        return d
+
+    def restore_take(self, tid: str) -> dict:
+        d = self.takes.restore(tid)
+        self.push_state()
+        return d
 
     # ================= AI 整理句子 =================
     @property
@@ -592,6 +1039,8 @@ class Controller:
             elif k == "main_volume":
                 self.player.set_main_volume(max(0.0, min(2.0, float(val))))
                 self._save_prefs()
+            elif k == "output":
+                self.set_output(val)
             elif k in ("input_device", "output_device", "monitor_device"):
                 self._set_device(k, val or None)
             elif k in RVC_GLOBAL_KEYS:
@@ -675,6 +1124,76 @@ class Controller:
             raise ValueError(f"打不開這個裝置，可能被其他程式獨佔或已經拔掉（{e}）") from e
         self._save_prefs()
 
+    # ================= 快捷鍵 =================
+    def global_hotkeys(self) -> dict:
+        c = self.cfg
+        return {"ptt_key": c.segmenter.ptt_key, **c.hotkeys.model_dump()}
+
+    def _set_global_hotkey(self, name: str, key: str):
+        if name == "ptt_key":
+            self.cfg.segmenter.ptt_key = key
+        else:
+            setattr(self.cfg.hotkeys, name, key)
+
+    def assign_hotkeys(self, new=None):
+        """沒有快捷鍵或跟別人撞到的聲音，自動往後配（F1–F12 → Ctrl+F1… ），存在 overrides.json。"""
+        changed = self.voices.auto_hotkeys(self.global_hotkeys().values(), new=new)
+        for k in changed:
+            v = self.voices.voices[k]
+            self.log("info", f"{v.name} 的快捷鍵設成 {v.hotkey.upper()}")
+        return changed
+
+    def hotkey_owner(self, key: str, *, skip: str = "") -> str | None:
+        """這個鍵已經給了誰（顯示用的名字）；skip 是正在改的那一個（"global:名稱" 或 "voice:key"）。"""
+        for n, k in self.global_hotkeys().items():
+            if k and k == key and f"global:{n}" != skip:
+                return HOTKEY_LABELS[n]
+        for v in self.voices.voices.values():
+            if v.hotkey and v.hotkey == key and f"voice:{v.key}" != skip:
+                return v.name
+        return None
+
+    def set_hotkey(self, target: str, key: str):
+        """介面上改快捷鍵。target：「global:toggle_mode」或「voice:<聲音資料夾名>」；key 空字串＝不要快捷鍵。"""
+        from .voices import norm_hotkey
+        key = norm_hotkey(key)
+        kind, _, name = str(target).partition(":")
+        if kind == "global":
+            if name not in GLOBAL_HOTKEYS:
+                raise ValueError(f"未知的快捷鍵：{name}")
+            if not key and name == "ptt_key":
+                raise ValueError("按住說話一定要有一個鍵")
+        elif kind == "voice":
+            if name not in self.voices.voices:
+                raise ValueError("找不到這個聲音，可能剛被刪掉")
+        else:
+            raise ValueError(f"未知的快捷鍵：{target}")
+        if key:
+            _check_hotkey(key)
+            owner = self.hotkey_owner(key, skip=target)
+            if owner:
+                raise ValueError(f"{key.upper()} 已經給了「{owner}」，先把那邊改掉")
+        with self._voice_lock:
+            if kind == "global":
+                self._set_global_hotkey(name, key)
+                self._save_prefs()
+            else:
+                self.voices.set_hotkey(name, key)
+        if self.on_hotkeys_changed:
+            try:
+                self.on_hotkeys_changed()
+            except Exception:  # noqa: BLE001
+                traceback.print_exc()
+        self.push_state()
+
+    def pause_hotkeys(self, on: bool):
+        """錄新快捷鍵時先停用全部快捷鍵；網頁關掉沒通知的話 20 秒後自己恢復。"""
+        self._hotkeys_paused_until = time.monotonic() + 20 if on else 0.0
+
+    @property
+    def hotkeys_paused(self) -> bool:
+        return time.monotonic() < self._hotkeys_paused_until
+
     # ================= 個人偏好 =================
     def load_prefs(self):
         """啟動時套用上次的監聽設定；打不開（例如耳機沒插）就略過並提示。"""
@@ -685,6 +1204,9 @@ class Controller:
         except (OSError, ValueError):
             return
         self.setup_done = bool(p.get("setup_done"))
+        for k, val in (p.get("hotkeys") or {}).items():
+            if k in GLOBAL_HOTKEYS and isinstance(val, str):
+                self._set_global_hotkey(k, val)
         if "monitor_volume" in p:
             self.player.set_monitor_volume(float(p["monitor_volume"]))
         if "main_volume" in p:
@@ -708,24 +1230,32 @@ class Controller:
                      "monitor_device": self.player.monitor_device,
                      "main_volume": self.player.main_volume,
                      "output_device": getattr(self.player, "output_choice", "auto"),
-                     "language": self.cfg.tts.text_lang, "setup_done": self.setup_done})
+                     "language": self.cfg.tts.text_lang, "setup_done": self.setup_done,
+                     "hotkeys": self.global_hotkeys()})
         if self.capture is not None:
             data["input_device"] = self.capture.choice
         self.prefs_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
     # ================= 回呼 =================
     def _on_utterance(self, utt):
+        if self.mode == "rvc" and self.output == "file":
+            self._record_rvc(utt)
+            return
         if self.pipeline and self.mode == "clone":
             cur = self.voices.current
             if not cur or not cur.has_gsv:
                 self.log("error", "還沒有可以語音克隆的聲音，先匯入一個")
                 return
+            if self.output == "file":
+                utt.save = self._save_clone_take
             self.pipeline.submit(utt)
 
     def _on_recording(self, recording: bool):
         self._recording = recording
         if self.mode == "clone":
             self.set_status("recording" if recording else (self.pipeline.status if self.pipeline else "idle"))
+        elif self.mode == "rvc" and self.output == "file" and self.status not in ("loading", "error"):
+            self.set_status("recording" if recording else self._idle_status())
 
     def _on_segmenter_error(self, msg: str):
         self.log("error", msg)
@@ -758,3 +1288,19 @@ class Controller:
             self.push_state()
         else:
             self.emit(ev)
+
+
+HOTKEY_LABELS = {"ptt_key": "按住說話", "toggle_mode": "切換模式", "next_voice": "換下一個聲音",
+                 "cancel": "停止播放", "toggle_rewrite": "AI 整理句子開關"}
+
+
+def _check_hotkey(key: str):
+    """keyboard 認不得的鍵名先擋下來（沒裝 keyboard 的環境就不檢查）。"""
+    try:
+        import keyboard
+    except Exception:  # noqa: BLE001
+        return
+    try:
+        keyboard.parse_hotkey(key)
+    except (ValueError, KeyError) as e:
+        raise ValueError(f"這個鍵不能當快捷鍵：{key.upper()}") from e

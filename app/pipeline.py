@@ -44,12 +44,13 @@ class Pipeline:
         """Segmenter 的 callback。排隊太多就丟最舊的。"""
         self._put_bounded(self.q_utt, utt)
 
-    def say(self, text: str, out=None, on_done=None):
+    def say(self, text: str, out=None, on_done=None, save=None):
         """跳過 STT，直接用目前的聲音唸一段文字（介面的試唸框）。
-        out：播到這裡而不是主輸出；on_done(ok, 錯誤訊息)：合成完呼叫。"""
+        out：播到這裡而不是主輸出；on_done(ok, 錯誤訊息)：合成完呼叫；save：不播放，整段合成完存起來。"""
         now = time.perf_counter()
         import numpy as np
-        utt = Utterance(audio=np.zeros(0, np.float32), t_start=now, t_end=now, out=out, on_done=on_done)
+        utt = Utterance(audio=np.zeros(0, np.float32), t_start=now, t_end=now, out=out, on_done=on_done,
+                        save=save, text=text)
         utt.timings["stt"] = 0.0
         self.emit({"type": "log", "kind": "you", "seq": utt.seq, "text": text, "typed": True})
         self._put_bounded(self.q_text, (utt, self._prepare(text)))
@@ -124,6 +125,7 @@ class Pipeline:
                     if new and new != text:
                         self.emit({"type": "log", "kind": "rewrite", "seq": utt.seq, "text": new})
                         text = new
+                utt.text = text
                 self._put_bounded(self.q_text, (utt, self._prepare(text)))
             finally:
                 self.busy["stt"] = False
@@ -134,6 +136,9 @@ class Pipeline:
             utt, text = self.q_text.get()
             self._apply_pending_voice()
             self.cancel.clear()
+            if utt.save is not None:
+                self._save_take(utt, text)
+                continue
             self.busy["tts"] = True
             t0 = time.perf_counter()
             first = None
@@ -160,6 +165,25 @@ class Pipeline:
                            "latency": {k: round(v, 2) for k, v in t.items()}})
                 self._log(utt, text)
             threading.Thread(target=self._idle_when_done, daemon=True).start()
+
+    def _save_take(self, utt: Utterance, text: str):
+        """「存成音檔」：不串流、整段合成（品質比串流好），交給 utt.save 存檔，不播放。"""
+        self.busy["tts"] = True
+        self._emit_status()
+        t0 = time.perf_counter()
+        try:
+            sr, pcm = self.tts.synth(text, self.cancel, streaming_mode=0)
+            if self.cancel.is_set():
+                return
+            if not len(pcm):
+                raise RuntimeError("GPT-SoVITS 沒有回傳聲音")
+            utt.save(sr, pcm, utt.text or text, self.tts.voice, utt.seq)
+        except Exception as e:  # noqa: BLE001
+            self.emit({"type": "log", "kind": "error", "text": f"產生音檔失敗：{e}"})
+        finally:
+            utt.timings["tts_total"] = time.perf_counter() - t0
+            self.busy["tts"] = False
+            self._emit_status()
 
     # ---------- helpers ----------
     def _emit_status(self):

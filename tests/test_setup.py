@@ -127,6 +127,17 @@ def test_setup_web_api(voice_dir, tmp_path, tts_url, rvc_port, monkeypatch):
     assert r.status_code == 400 and "捷徑" in r.json()["error"]
 
 
+def test_clear_convert_on_startup(tmp_path):
+    import main
+    work = tmp_path / "convert"
+    work.mkdir()
+    (work / "input.webm").write_bytes(b"x" * 100)
+    (work / "pre.wav").write_bytes(b"x")
+    main._clear_convert(work)
+    assert not work.exists()
+    main._clear_convert(work)                    # 沒有這個資料夾也不會出錯
+
+
 def test_already_running_detection(voice_dir, tmp_path, tts_url, rvc_port):
     import threading
 

@@ -25,6 +25,8 @@ class Utterance:
     timings: dict = field(default_factory=dict)
     out: object = None               # 不是 None 時播到這裡，不送主輸出（設定引導的「試一句」）
     on_done: object = None           # 合成完呼叫 on_done(ok, 錯誤訊息)
+    save: object = None              # 「存成音檔」：不播放，整段合成完呼叫 save(sr, pcm, 文字, 聲音, seq)
+    text: str = ""                   # 辨識（＋整理）後要唸的句子（顯示、存檔用；送 TTS 的可能轉成簡體）
 
     @property
     def duration(self) -> float:
@@ -50,10 +52,13 @@ class Segmenter:
         self._stop = threading.Event()
         self._vad = None
         self._keyboard = None
+        self._started = False
+        self.force_ptt = False    # 即時變聲的「存成音檔」：一律按著錄（不管啟動模式設成什麼）
+        self.max_s: float | None = None   # 不是 None 時取代 cfg.max_utterance_s（錄音可以比較長）
 
     @property
     def mode(self) -> str:
-        return self.cfg.mode
+        return "ptt" if self.force_ptt else self.cfg.mode
 
     @mode.setter
     def mode(self, value: str):
@@ -61,7 +66,13 @@ class Segmenter:
 
     # ---------- 公用 ----------
     def start(self):
+        if self._started:
+            return
+        self._started = True
         threading.Thread(target=self._run, name="segmenter", daemon=True).start()
+
+    def _max_frames(self) -> int:
+        return int((self.max_s or self.cfg.max_utterance_s) / self.frame_s)
 
     def stop(self):
         self._stop.set()
@@ -115,7 +126,6 @@ class Segmenter:
         chunks: list[np.ndarray] = []
         recording = False
         t_start = 0.0
-        max_frames = int(self.cfg.max_utterance_s / self.frame_s)
         while not self._stop.is_set() and self.mode == "ptt":
             try:
                 frame = self.frames.get(timeout=0.1)
@@ -135,7 +145,7 @@ class Segmenter:
                 continue
             if recording:
                 chunks.append(frame)
-                if not pressed or len(chunks) >= max_frames:
+                if not pressed or len(chunks) >= self._max_frames():
                     recording = False
                     self.on_state(False)
                     self._emit(chunks, t_start)
@@ -162,7 +172,6 @@ class Segmenter:
         silence_frames = 0
         t_start = 0.0
         need_silence = max(1, int(self.cfg.vad_silence_ms / 1000 / self.frame_s))
-        max_frames = int(self.cfg.max_utterance_s / self.frame_s)
         on_th, off_th = self.cfg.vad_threshold, max(0.05, self.cfg.vad_threshold - 0.15)
         while not self._stop.is_set() and self.mode == "vad":
             try:
@@ -188,7 +197,7 @@ class Segmenter:
                 continue
             chunks.append(frame)
             silence_frames = silence_frames + 1 if p < off_th else 0
-            if silence_frames >= need_silence or len(chunks) >= max_frames:
+            if silence_frames >= need_silence or len(chunks) >= self._max_frames():
                 # 去掉尾巴的靜音再送出
                 if silence_frames:
                     chunks = chunks[: len(chunks) - silence_frames + 2]

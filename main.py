@@ -6,7 +6,7 @@
 
 用法：
     python main.py                 # 用 config.yaml
-    python main.py --mode rvc      # 用即時變聲模式啟動
+    python main.py --mode clone    # 用語音克隆模式啟動（預設是即時變聲）
     python main.py --voice xiaoming
     python main.py --no-browser
 """
@@ -52,6 +52,7 @@ def main():
     from app.player import Player
     from app.rewrite import Rewriter
     from app.rvc_client import RVCClient
+    from app.sounds import SoundBank
     from app.tts_client import TTSClient
     from app.voices import VoiceBank
     from app.web import EventHub, create_app
@@ -66,6 +67,7 @@ def main():
         if not args.no_browser:
             webbrowser.open(url)
         return
+    _clear_convert("data/convert")      # 一定要在上面那個檢查之後：已經開著的那份可能正在用這個資料夾
 
     voices = VoiceBank(cfg.voices.dir, args.voice or cfg.voices.default, overrides_path="data/overrides.json",
                        trash_dir="data/trash")
@@ -112,6 +114,8 @@ def main():
         emit=emit,
         engines=engines,
         prefs_path="data/prefs.json",
+        sounds=SoundBank("data/sounds"),
+        takes=SoundBank("data/takes", index="takes.json", normalize=False),   # 「存成音檔」：照原本音量
     )
 
     in_choice = prefs["input_device"] if "input_device" in prefs else cfg.audio.input_device
@@ -146,6 +150,7 @@ def main():
     hotkeys = Hotkeys(ctrl, cfg.hotkeys)
     hotkeys.register()
     ctrl.on_voices_changed = hotkeys.register_voices
+    ctrl.on_hotkeys_changed = hotkeys.register_all
 
     print("\n" + "=" * 60)
     print(f"  介面：{url}")
@@ -165,6 +170,15 @@ def main():
             eng.stop()
 
 
+def _clear_convert(path) -> None:
+    """清掉上次留下的音效轉換暫存（下載好還沒裁剪就關掉程式、下載失敗的半截檔案）。
+    重開後轉換狀態是空的，這些檔案已經用不到了。"""
+    import shutil
+    p = Path(path)
+    if p.exists():
+        shutil.rmtree(p, ignore_errors=True)
+
+
 def _already_running(url: str) -> bool:
     """這個連接埠上是不是已經有一份 voice-clone-live 在跑（不是別的程式佔用）。"""
     import json
@@ -181,7 +195,7 @@ class Hotkeys:
     def __init__(self, ctrl, cfg):
         self.ctrl, self.cfg = ctrl, cfg
         self.kb = None
-        self.voice_handles: list = []
+        self.handles: list = []
         self._warned: set = set()          # 同一個衝突只提示一次
         self._lock = threading.Lock()
 
@@ -189,49 +203,58 @@ class Hotkeys:
         try:
             import keyboard
             self.kb = keyboard
-            hk = self.cfg
-            keyboard.add_hotkey(hk.cancel, _safe(self.ctrl.cancel, self.ctrl))
-            keyboard.add_hotkey(hk.toggle_rewrite, _safe(self.ctrl.toggle_rewrite, self.ctrl))
-            keyboard.add_hotkey(hk.next_voice, _safe(self.ctrl.next_voice, self.ctrl))
-            keyboard.add_hotkey(hk.toggle_mode, _safe(self.ctrl.toggle_mode, self.ctrl))
         except Exception as e:  # noqa: BLE001
             print(f"[快捷鍵] 無法註冊：{e}（介面仍可使用）")
             self.kb = None
             return
-        self.register_voices()
+        self.register_all()
 
     def register_voices(self):
-        """各聲音的快捷鍵；同一個鍵設給兩個聲音或跟全域快捷鍵撞到時，只留第一個並提示。"""
+        self.register_all()
+
+    def register_all(self):
+        """全域快捷鍵＋各聲音的快捷鍵全部重新註冊（介面上改了鍵、聲音增減時）。
+        同一個鍵設給兩個地方時只留第一個並提示。按住說話不在這裡（segmenter 自己看按鍵狀態）。"""
         if not self.kb:
             return
         with self._lock:
-            for h in self.voice_handles:
+            for h in self.handles:
                 try:
                     self.kb.remove_hotkey(h)
                 except (KeyError, ValueError):
                     pass
-            self.voice_handles = []
-            used = {k.lower(): "全域快捷鍵" for k in self.cfg.model_dump().values()}
+            self.handles = []
+            hk = self.cfg
+            used = {self.ctrl.cfg.segmenter.ptt_key: "按住說話"}
+            for name, fn, label in (("cancel", self.ctrl.cancel, "停止播放"),
+                                    ("toggle_rewrite", self.ctrl.toggle_rewrite, "AI 整理句子開關"),
+                                    ("next_voice", self.ctrl.next_voice, "換下一個聲音"),
+                                    ("toggle_mode", self.ctrl.toggle_mode, "切換模式")):
+                self._add(getattr(hk, name), label, used, fn)
             for v in list(self.ctrl.voices.voices.values()):
-                if not v.hotkey:
-                    continue
-                if v.hotkey in used:
-                    if (v.key, v.hotkey, used[v.hotkey]) not in self._warned:
-                        self._warned.add((v.key, v.hotkey, used[v.hotkey]))
-                        self.ctrl.log("error", f"{v.name} 的快捷鍵 {v.hotkey.upper()} 已經給了{used[v.hotkey]}，"
-                                               f"改 voices\\{v.key}\\voice.yaml 的 hotkey")
-                    continue
-                try:
-                    self.voice_handles.append(
-                        self.kb.add_hotkey(v.hotkey, _safe(self.ctrl.select_voice, self.ctrl), args=(v.key,)))
-                    used[v.hotkey] = v.name
-                except (ValueError, KeyError) as e:
-                    self.ctrl.log("error", f"{v.name} 的快捷鍵 {v.hotkey} 無法使用：{e}")
+                self._add(v.hotkey, v.name, used, self.ctrl.select_voice, (v.key,))
+
+    def _add(self, key, label, used, fn, args=()):
+        if not key:
+            return
+        if key in used:
+            if (label, key, used[key]) not in self._warned:
+                self._warned.add((label, key, used[key]))
+                self.ctrl.log("error", f"{label} 的快捷鍵 {key.upper()} 已經給了「{used[key]}」，"
+                                       f"到「設定 → 快捷鍵」換一個")
+            return
+        try:
+            self.handles.append(self.kb.add_hotkey(key, _safe(fn, self.ctrl), args=args))
+            used[key] = label
+        except (ValueError, KeyError) as e:
+            self.ctrl.log("error", f"{label} 的快捷鍵 {key.upper()} 無法使用：{e}")
 
 
 def _safe(fn, ctrl):
     """快捷鍵觸發的錯誤（例如這個聲音沒有目前模式的素材）顯示在介面上，不要讓執行緒噴錯。"""
     def run(*a):
+        if ctrl.hotkeys_paused:            # 介面上正在錄新的快捷鍵
+            return
         try:
             fn(*a)
         except (ValueError, KeyError) as e:

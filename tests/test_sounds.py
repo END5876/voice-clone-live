@@ -1,0 +1,187 @@
+"""音效板：存檔與音量正規化、播放器混音（不被講話的聲音排在後面或切掉）、控制中心與網頁 API。"""
+import collections
+import sys
+import threading
+import time
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
+
+from app.sounds import PEAK_MAX, SoundBank, read_wav, write_wav  # noqa: E402
+
+
+def _wav(path, seconds=1.0, amp=0.9, sr=40000):
+    t = np.arange(int(seconds * sr)) / sr
+    write_wav(path, sr, (amp * np.sin(2 * np.pi * 300 * t)).astype(np.float32))
+    return path
+
+
+# ---------------- 存檔 ----------------
+def test_soundbank_add_rename_delete_restore(tmp_path):
+    bank = SoundBank(tmp_path / "sounds")
+    loud = bank.add(_wav(tmp_path / "a.wav", 1.0, amp=0.99), "  笑聲  ", "Akubi")
+    quiet = bank.add(_wav(tmp_path / "b.wav", 2.0, amp=0.02), "嗨", "Bob")
+    assert loud["name"] == "笑聲" and loud["seconds"] == 1.0 and quiet["seconds"] == 2.0
+    # 音量拉到差不多：大聲的壓下來、小聲的拉上來，都不超過 PEAK_MAX
+    for d in (loud, quiet):
+        sr, x = bank.load(d["id"])
+        rms = float(np.sqrt(np.mean(x * x)))
+        assert sr == 40000 and np.abs(x).max() <= PEAK_MAX + 1e-3 and 0.05 < rms < 0.12, (d["name"], rms)
+
+    with pytest.raises(ValueError):
+        bank.rename(loud["id"], "   ")
+    bank.rename(loud["id"], "大笑")
+    bank.remove(loud["id"])
+    assert [d["name"] for d in bank.summary()] == ["嗨"]
+    with pytest.raises(KeyError):
+        bank.load(loud["id"])
+    bank.restore(loud["id"])
+    assert [d["name"] for d in bank.summary()] == ["大笑", "嗨"], "復原要放回原本的位置"
+    with pytest.raises(KeyError):
+        bank.restore(loud["id"])
+
+    # 重開程式：清單還在；刪掉沒復原的不能再復原、檔案清掉
+    bank.remove(quiet["id"])
+    again = SoundBank(tmp_path / "sounds")
+    assert [d["name"] for d in again.summary()] == ["大笑"]
+    assert not list((tmp_path / "sounds").glob("*.del"))
+    # 檔案被手動刪掉的就不列出來
+    (tmp_path / "sounds" / f"{loud['id']}.wav").unlink()
+    assert SoundBank(tmp_path / "sounds").summary() == []
+
+
+def test_soundbank_survives_broken_index(tmp_path):
+    (tmp_path / "s").mkdir()
+    (tmp_path / "s" / "sounds.json").write_text("{壞掉", encoding="utf-8")
+    assert SoundBank(tmp_path / "s").summary() == []
+
+
+# ---------------- 播放器混音 ----------------
+def _sink():
+    from app.player import _Sink
+    s = _Sink.__new__(_Sink)
+    s._buf, s._lock, s.volume = collections.deque(), threading.Lock(), 1.0
+    return s
+
+
+def test_sink_mixes_fx_with_voice():
+    s = _sink()
+    s.push(np.full(6, 0.2, np.float32))          # 講話
+    s.play_fx(np.full(4, 0.3, np.float32))       # 音效
+    out = np.zeros((6, 1), np.float32)
+    s._callback(out, 6, None, None)
+    assert np.allclose(out[:, 0], [0.5, 0.5, 0.5, 0.5, 0.2, 0.2]), "音效要疊在講話上，不是排在後面"
+    assert s.fx_pending == 0 and s.pending_samples == 0
+    # 新的音效取代舊的；stop_fx 馬上停
+    s.play_fx(np.full(10, 0.3, np.float32))
+    s.play_fx(np.full(10, 0.1, np.float32))
+    s._callback(out, 6, None, None)
+    assert np.allclose(out[:, 0], 0.1)
+    s.stop_fx()
+    s._callback(out, 6, None, None)
+    assert np.allclose(out[:, 0], 0) and s.fx_pending == 0
+    # 疊起來太大聲：平滑壓下來，不會硬截斷
+    s.push(np.full(4, 0.8, np.float32))
+    s.play_fx(np.full(4, 0.8, np.float32))
+    out4 = np.zeros((4, 1), np.float32)
+    s._callback(out4, 4, None, None)
+    assert 0.7 < out4[0, 0] < 0.96
+
+
+def test_trim_does_not_cut_fx():
+    """即時變聲每塊都會 trim(0.6)；音效走另一條緩衝，不能被切掉。"""
+    s = _sink()
+    s.play_fx(np.full(48000 * 3, 0.1, np.float32))
+    s.push(np.zeros(48000, np.float32))
+    s.trim(int(0.6 * 48000))
+    assert s.fx_pending == 48000 * 3
+    s.clear()                                    # 切換模式清掉講話的聲音，音效照播
+    assert s.fx_pending == 48000 * 3
+
+
+def test_null_sink_has_fx():
+    from app.player import _NullSink
+    n = _NullSink()
+    n.play_fx(np.zeros(10, np.float32))
+    n.stop_fx()
+    assert n.fx_pending == 0
+
+
+# ---------------- 控制中心＋網頁 API ----------------
+def test_soundboard_api(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from app.config import Config
+    from app.controller import Controller
+    from app.web import EventHub, create_app
+    from app.voices import VoiceBank
+    from test_modes import FakePlayer
+
+    (tmp_path / "voices").mkdir()
+    player = FakePlayer()
+    sounds = SoundBank(tmp_path / "sounds")
+    ctrl = Controller(Config(), VoiceBank(tmp_path / "voices"), player, stt_factory=object, tts=None,
+                      rvc_factory=lambda **kw: type("R", (), {"info": {}, "close": lambda self: None})(),
+                      sounds=sounds)
+    client = TestClient(create_app(ctrl, EventHub(), data_dir=tmp_path / "data"))
+    a = sounds.add(_wav(tmp_path / "a.wav", 0.5), "笑聲", "Akubi")
+    b = sounds.add(_wav(tmp_path / "b.wav", 0.5), "尖叫", "Bob")
+
+    assert client.post(f"/api/sounds/{a['id']}/play").json()["ok"]
+    assert player.fx[0] == 40000 and len(player.fx[1]) == 20000
+    assert client.get("/api/state").json()["fx_playing"] == a["id"]
+    # 按另一顆：換成那個；再按一次同一顆：停
+    client.post(f"/api/sounds/{b['id']}/play")
+    assert ctrl.fx_playing == b["id"] and player.fx is not None
+    client.post(f"/api/sounds/{b['id']}/play")
+    assert ctrl.fx_playing is None and player.fx is None
+    # 播完自動恢復成沒在播
+    client.post(f"/api/sounds/{a['id']}/play")
+    player.fx = None
+    end = time.time() + 3
+    while ctrl.fx_playing and time.time() < end:
+        time.sleep(0.02)
+    assert ctrl.fx_playing is None
+    # Esc（停止播放）也停音效
+    client.post(f"/api/sounds/{a['id']}/play")
+    client.post("/api/cancel")
+    assert ctrl.fx_playing is None and player.fx is None
+
+    assert client.post(f"/api/sounds/{a['id']}/rename", json={"name": "大笑"}).json()["ok"]
+    assert client.post(f"/api/sounds/{a['id']}/rename", json={"name": " "}).status_code == 400
+    assert client.post("/api/sounds/nope/play").status_code == 404
+    # 刪掉正在播的：先停；可以復原
+    client.post(f"/api/sounds/{a['id']}/play")
+    r = client.post(f"/api/sounds/{a['id']}/delete").json()
+    assert r["ok"] and r["name"] == "大笑" and ctrl.fx_playing is None
+    assert [d["name"] for d in client.get("/api/state").json()["sounds"]] == ["尖叫"]
+    assert client.post(f"/api/sounds/{a['id']}/restore").json()["ok"]
+    assert [d["name"] for d in client.get("/api/state").json()["sounds"]] == ["大笑", "尖叫"]
+    sr, x = read_wav(sounds.path(a["id"]))
+    assert sr == 40000
+
+
+def test_soundbank_keeps_source_for_repitch(tmp_path):
+    bank = SoundBank(tmp_path / "sounds")
+    src = _wav(tmp_path / "上傳.mp3", 0.5)
+    d = bank.add(_wav(tmp_path / "out.wav", 0.5), "嗨", "Akubi", voice_key="akubi", pitch=12, src=src)
+    assert not src.exists() and bank.src_path(d["id"]).name == f"{d['id']}.src.mp3"
+    assert bank.summary()[0]["repitch"] and bank.summary()[0]["pitch"] == 12
+    bank.replace_audio(d["id"], _wav(tmp_path / "o2.wav", 2.0), -3)
+    assert bank.get(d["id"])["pitch"] == -3 and bank.get(d["id"])["seconds"] == 2.0
+    assert len(bank.load(d["id"])[1]) == 80000, "快取要換成新的"
+    # 刪除／復原連原始音檔一起
+    bank.remove(d["id"])
+    assert not list((tmp_path / "sounds").glob("*.src.mp3"))
+    bank.restore(d["id"])
+    assert bank.src_path(d["id"]) is not None
+    bank.remove(d["id"])
+    SoundBank(tmp_path / "sounds")
+    assert not list((tmp_path / "sounds").glob("*.del")), "下次啟動清掉"
+    # 舊版建的（沒有 src）不能調
+    old = bank.add(_wav(tmp_path / "o3.wav", 0.5), "舊的")
+    assert bank.summary()[-1]["repitch"] is False and bank.src_path(old["id"]) is None

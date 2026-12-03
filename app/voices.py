@@ -18,6 +18,21 @@ import yaml
 
 RVC_DEFAULTS = {"pitch": 0, "formant": 0.0, "index_rate": 0.5}
 IGNORED_PREFIXES = ("_", ".")
+# 新聲音自動配的快捷鍵，依序找第一個沒人用的
+HOTKEY_CANDIDATES = ([f"f{i}" for i in range(1, 13)] + [f"ctrl+f{i}" for i in range(1, 13)]
+                     + [f"ctrl+shift+f{i}" for i in range(1, 13)] + [f"alt+f{i}" for i in range(1, 13)])
+
+
+def norm_hotkey(k) -> str:
+    """統一寫法：小寫、+ 前後不留空白（"Ctrl + F1" → "ctrl+f1"）。"""
+    s = str(k or "").strip().lower()
+    return "+".join(p.strip() for p in s.split("+")) if s else ""
+
+
+def next_free_hotkey(used) -> str | None:
+    used = {norm_hotkey(u) for u in used}
+    return next((k for k in HOTKEY_CANDIDATES if k not in used), None)
+
 MAX_ZIP_BYTES = 8 * 1024**3          # 解壓後上限，避免惡意壓縮檔塞爆硬碟
 BAD_KEY_CHARS = '<>:"/\\|?*'
 
@@ -105,7 +120,7 @@ def load_voice(folder: Path) -> Voice:
         ref_wav=ref_wav if has_gsv else None,
         ref_text=ref_txt.read_text(encoding="utf-8").strip() if has_gsv else "",
         prompt_lang=meta.get("prompt_lang", "zh"),
-        hotkey=str(meta["hotkey"]).lower() if meta.get("hotkey") else None,
+        hotkey=norm_hotkey(meta.get("hotkey")) or None,
         gpt_path=_first(folder, "*.ckpt") if has_gsv else None,
         sovits_path=_first(folder, "*.pth") if has_gsv else None,
         aux_refs=[folder / p for p in meta.get("aux_refs", []) or []],
@@ -343,9 +358,13 @@ class VoiceBank:
             return {}
 
     def _apply_override(self, v: Voice):
-        rvc = (self._read_overrides().get("rvc") or {}).get(v.key)
+        data = self._read_overrides()
+        rvc = (data.get("rvc") or {}).get(v.key)
         if rvc:
             v.rvc.update({k: val for k, val in rvc.items() if k in RVC_DEFAULTS})
+        hk = data.get("hotkey") or {}
+        if v.key in hk:                           # 介面上改過（空字串＝刻意不要快捷鍵）
+            v.hotkey = norm_hotkey(hk[v.key]) or None
 
     def save_overrides(self):
         if not self.overrides_path:
@@ -353,8 +372,45 @@ class VoiceBank:
         data = self._read_overrides()
         rvc = data.setdefault("rvc", {})          # 保留暫時被移走的聲音的設定
         rvc.update({k: v.rvc for k, v in self.voices.items() if v.has_rvc})
+        self._write_overrides(data)
+
+    def _write_overrides(self, data: dict):
+        if not self.overrides_path:
+            return
         self.overrides_path.parent.mkdir(parents=True, exist_ok=True)
         self.overrides_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    # ---------- 快捷鍵（介面上改的存在 overrides.json，不改 voice.yaml） ----------
+    def set_hotkey(self, key: str, hotkey: str | None):
+        v = self.voices[key]
+        v.hotkey = norm_hotkey(hotkey) or None
+        data = self._read_overrides()
+        data.setdefault("hotkey", {})[key] = v.hotkey or ""
+        self._write_overrides(data)
+
+    def auto_hotkeys(self, reserved, new=None) -> list[str]:
+        """沒有快捷鍵、或跟別人撞到的聲音，配下一個沒人用的鍵；回傳改到的聲音。
+        已經在用的鍵優先留給舊的聲音（new 以外的），新加進來的才讓；介面上清掉的（空字串）不補。"""
+        cleared = {k for k, val in (self._read_overrides().get("hotkey") or {}).items() if not val}
+        used = {norm_hotkey(r) for r in reserved if r}
+        new = set(self.voices) if new is None else set(new)
+        order = [k for k in self.voices if k not in new] + [k for k in self.voices if k in new]
+        need = []
+        for k in order:
+            v = self.voices[k]
+            if v.hotkey and v.hotkey not in used:
+                used.add(v.hotkey)
+            elif v.hotkey or k not in cleared:
+                need.append(k)
+        changed = []
+        for k in need:
+            hk = next_free_hotkey(used)
+            if hk is None:
+                break
+            used.add(hk)
+            self.set_hotkey(k, hk)
+            changed.append(k)
+        return changed
 
 
 # ---------- 匯入與匯出（.zip 聲音包） ----------

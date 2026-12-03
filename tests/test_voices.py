@@ -263,3 +263,54 @@ def test_list_devices_dedupes_and_flags_cable():
     assert find_device("default", "output", devices, apis) is None and find_device("", "input", devices, apis) is None
     with pytest.raises(ValueError, match="拔掉"):
         find_device("不存在的耳機", "output", devices, apis)
+
+
+# ---------------- 快捷鍵自動配與介面修改 ----------------
+def test_auto_hotkeys_fill_and_resolve_conflicts(tmp_path):
+    from app.voices import norm_hotkey
+    root = tmp_path / "voices"
+    make_voice(root / "a", hotkey="f1")
+    make_voice(root / "b", hotkey="f9")          # 撞到全域
+    make_voice(root / "c")                       # 沒有快捷鍵
+    make_voice(root / "d", hotkey="F1")          # 撞到 a
+    bank = VoiceBank(root, overrides_path=tmp_path / "ov.json")
+    changed = bank.auto_hotkeys(["f9", "f10", "caps lock"])
+    assert sorted(changed) == ["b", "c", "d"]
+    assert [bank.voices[k].hotkey for k in "abcd"] == ["f1", "f2", "f3", "f4"]
+    assert bank.auto_hotkeys(["f9"]) == []       # 第二次沒事做
+    # 存在 overrides.json，重新讀還在；voice.yaml 沒被改
+    bank2 = VoiceBank(root, overrides_path=tmp_path / "ov.json")
+    assert bank2.voices["c"].hotkey == "f3"
+    assert "hotkey" not in (root / "c" / "voice.yaml").read_text(encoding="utf-8")
+    assert norm_hotkey(" Ctrl + Shift+F1 ") == "ctrl+shift+f1"
+
+
+def test_auto_hotkeys_new_voice_yields(tmp_path):
+    root = tmp_path / "voices"
+    make_voice(root / "zed", hotkey="f1")
+    bank = VoiceBank(root, overrides_path=tmp_path / "ov.json")
+    make_voice(root / "amy", hotkey="f1")        # 新匯入的包剛好也寫 F1，名字排在前面
+    bank.rescan(force=True)
+    assert bank.auto_hotkeys([], new=["amy"]) == ["amy"]
+    assert (bank.voices["zed"].hotkey, bank.voices["amy"].hotkey) == ("f1", "f2")
+
+
+def test_auto_hotkeys_after_f_keys_run_out(tmp_path):
+    root = tmp_path / "voices"
+    for i in range(1, 13):
+        make_voice(root / f"v{i:02}", hotkey=f"f{i}")
+    make_voice(root / "w1")
+    make_voice(root / "w2")
+    bank = VoiceBank(root, overrides_path=tmp_path / "ov.json")
+    bank.auto_hotkeys([])
+    assert (bank.voices["w1"].hotkey, bank.voices["w2"].hotkey) == ("ctrl+f1", "ctrl+f2")
+
+
+def test_cleared_hotkey_is_not_refilled(tmp_path):
+    root = tmp_path / "voices"
+    make_voice(root / "a", hotkey="f1")
+    bank = VoiceBank(root, overrides_path=tmp_path / "ov.json")
+    bank.set_hotkey("a", "")
+    assert bank.voices["a"].hotkey is None
+    assert bank.auto_hotkeys([]) == []
+    assert VoiceBank(root, overrides_path=tmp_path / "ov.json").voices["a"].hotkey is None

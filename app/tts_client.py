@@ -103,8 +103,10 @@ class TTSClient:
             raise RuntimeError(f"GPT-SoVITS 載入 {voice.name} 的權重失敗：{why}（檔案：{path}）")
 
     # ---------- 合成 ----------
-    def build_request(self, text: str) -> dict:
+    def build_request(self, text: str, streaming_mode: int | None = None) -> dict:
+        """streaming_mode：None 照設定；0 = 不串流（整段合成完才回傳，品質最好）。"""
         v = self.voice
+        mode = self.cfg.streaming_mode if streaming_mode is None else int(streaming_mode)
         body = {
             "text": text,
             "text_lang": self.cfg.text_lang,
@@ -113,23 +115,24 @@ class TTSClient:
             "prompt_lang": v.prompt_lang,
             "text_split_method": self.cfg.text_split_method,
             "media_type": "wav",
-            "streaming_mode": self.cfg.streaming_mode,
+            "streaming_mode": mode,
             "speed_factor": self.cfg.speed_factor,
             "top_k": self.cfg.top_k,
             "temperature": self.cfg.temperature,
         }
-        if self.cfg.streaming_mode:
+        if mode:
             body["min_chunk_length"] = self.cfg.min_chunk_length
             body["overlap_length"] = self.cfg.overlap_length
         if v.aux_refs:
             body["aux_ref_audio_paths"] = [str(p.resolve()) for p in v.aux_refs]
         return body
 
-    def stream(self, text: str, cancel: threading.Event | None = None) -> Iterator[tuple[int, np.ndarray]]:
+    def stream(self, text: str, cancel: threading.Event | None = None,
+               streaming_mode: int | None = None) -> Iterator[tuple[int, np.ndarray]]:
         if self.voice is None:
             raise RuntimeError("還沒選聲音")
         parser = WavStreamParser()
-        with self.http.stream("POST", "/tts", json=self.build_request(text)) as r:
+        with self.http.stream("POST", "/tts", json=self.build_request(text, streaming_mode)) as r:
             if r.status_code != 200:
                 r.read()
                 raise RuntimeError(f"GPT-SoVITS 回傳 {r.status_code}：{r.text[:300]}")
@@ -140,10 +143,11 @@ class TTSClient:
                 if pcm is not None and len(pcm):
                     yield parser.sample_rate, pcm
 
-    def synth(self, text: str) -> tuple[int, np.ndarray]:
-        """一次拿完整段音訊（離線測試用）。"""
+    def synth(self, text: str, cancel: threading.Event | None = None,
+              streaming_mode: int | None = None) -> tuple[int, np.ndarray]:
+        """一次拿完整段音訊（暖機、「存成音檔」用；存成音檔時 streaming_mode=0 不串流）。"""
         sr, parts = 32000, []
-        for sr, pcm in self.stream(text):
+        for sr, pcm in self.stream(text, cancel, streaming_mode):
             parts.append(pcm)
         return sr, (np.concatenate(parts) if parts else np.zeros(0, np.float32))
 

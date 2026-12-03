@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 
 
 class AppCfg(BaseModel):
-    default_mode: Literal["clone", "rvc"] = "clone"
+    default_mode: Literal["clone", "rvc"] = "rvc"
     web_host: str = "127.0.0.1"
     web_port: int = 8765
     open_browser: bool = True

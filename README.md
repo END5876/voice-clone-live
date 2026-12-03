@@ -27,6 +27,7 @@
 | `runtime\` | 主程式的可攜 Python 3.12（約 2 GB） | `scripts\build_runtime.ps1` |
 | `engines\gpt-sovits\` | GPT-SoVITS v2Pro 推論需要的部分，含自己的 `runtime\`（約 8 GB） | `scripts\copy_engines.ps1` |
 | `engines\rvc\` | RVC 推論需要的部分，含自己的 `runtime\`（約 7 GB） | `scripts\copy_engines.ps1` |
+| `engines\yt-dlp\` | 音效板「從網址新增」用的 `yt-dlp.exe`＋`deno.exe`（YouTube 要 JS 執行環境，約 130 MB） | `scripts\get_ytdlp.ps1` |
 | `models\whisper\` | Whisper large-v3-turbo（1.6 GB） | 第一次切到語音克隆時自動下載 |
 | `voices\` | 聲音，一個聲音一個資料夾，可以隨時增減 | 介面匯入或直接放 |
 | `data\` | 介面調過的音高（`overrides.json`）、裝置與設定引導完成與否（`prefs.json`）、回收區（`trash\`，留 7 天） | 程式自動 |
@@ -46,6 +47,9 @@
 ```bat
 REM 1. 從整合包複製推論需要的部分到 engines\（可以重複執行，只複製有變動的）
 powershell -ExecutionPolicy Bypass -File scripts\copy_engines.ps1 -GptSovits D:\Apps\GPT-SoVITS-v2pro-20250604 -Rvc D:\Apps\RVC
+
+REM 1b. 音效板「從網址新增」用的 yt-dlp 和 deno（從 GitHub 下載最新版到 engines\yt-dlp）
+powershell -ExecutionPolicy Bypass -File scripts\get_ytdlp.ps1
 
 REM 2. 主程式的可攜 Python
 powershell -ExecutionPolicy Bypass -File scripts\build_runtime.ps1
@@ -79,7 +83,7 @@ powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -Voices alice,bob  
 
 - 打包版只附 GPT-SoVITS v2Pro 的底模，只支援 v2 / v2Pro / v2ProPlus 訓練的權重。
 - RVC 用 `added_*.index`，`trained_*.index` 不能用。
-- 快捷鍵不能重複，重複時只有第一位有效，介面會提示。
+- 快捷鍵不用自己配：沒寫或跟別人撞到的聲音，程式會自動往後配（F1–F12 → Ctrl+F1–F12 → Ctrl+Shift+F… → Alt+F…），存在 `data\overrides.json`。使用者也可以在「設定 → 快捷鍵」改（全域的存在 `data\prefs.json`）。
 - 程式執行中直接改 `voices\` 也可以，大約 3 秒內生效（連續兩次掃描內容不變才套用，避免讀到複製到一半的檔案）。
 
 ## 即時變聲調校

@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -18,6 +20,7 @@ from .audio_io import cable_setup_path
 
 STATIC = Path(__file__).resolve().parent / "static"
 ROOT = STATIC.parent.parent     # 專案資料夾（start.bat 所在）
+MAX_CONVERT_BYTES = 500 * 1024 * 1024
 
 
 def _msg(e: Exception) -> str:
@@ -98,6 +101,14 @@ def create_app(ctrl, hub: EventHub, data_dir: str | Path = "data") -> FastAPI:
     def settings(body: dict = Body(...)):
         return run(ctrl.update_settings, body)
 
+    @app.post("/api/hotkey")
+    def hotkey(body: dict = Body(...)):
+        return run(ctrl.set_hotkey, body.get("target", ""), body.get("key", ""))
+
+    @app.post("/api/hotkey/pause")
+    def hotkey_pause(body: dict = Body(...)):
+        return run(ctrl.pause_hotkeys, bool(body.get("on")))
+
     @app.post("/api/ptt")
     def ptt(body: dict = Body(...)):
         return run(ctrl.ptt, bool(body.get("down")))
@@ -159,6 +170,142 @@ def create_app(ctrl, hub: EventHub, data_dir: str | Path = "data") -> FastAPI:
             return list_devices()
         except Exception as e:  # noqa: BLE001 — 沒有音訊系統（測試環境）時回空清單
             return {"inputs": [], "outputs": [], "error": str(e)}
+
+    # ---------- 轉換音檔 ----------
+    @app.post("/api/convert")
+    async def convert(request: Request, name: str = "", start: str = "", end: str = "", uvr: bool = False):
+        """上傳要轉換的音檔（請求本體就是檔案內容）。只留最近一次的檔案，放在 data/convert。
+        start / end 只取一段（秒或 1:23），uvr 先去掉背景音樂。"""
+        if ctrl.convert_state.get("state") == "running":
+            return JSONResponse({"ok": False, "error": "上一個音檔還在轉換，等它做完再試"}, status_code=409)
+        work = data_dir / "convert"
+        if work.exists():
+            shutil.rmtree(work, ignore_errors=True)
+        work.mkdir(parents=True, exist_ok=True)
+        ext = Path(name).suffix.lower()
+        src = work / ("input" + (ext if ext.isascii() and len(ext) <= 6 else ""))   # 路徑保持純英文
+        size = 0
+        with open(src, "wb") as f:
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > MAX_CONVERT_BYTES:
+                    f.close()
+                    shutil.rmtree(work, ignore_errors=True)
+                    return JSONResponse({"ok": False, "error": "檔案太大（上限 500 MB），先剪短或轉成 mp3 再試"},
+                                        status_code=413)
+                f.write(chunk)
+        if size == 0:
+            return JSONResponse({"ok": False, "error": "檔案是空的"}, status_code=400)
+        return run(ctrl.convert_file, src, Path(name).name or src.name, start, end, uvr)
+
+    @app.post("/api/convert-url")
+    def convert_url(body: dict = Body(...)):
+        """從網址新增音效，第一步：{url} 只下載聲音到 data/convert，好了狀態變 ready 等裁剪。"""
+        if ctrl.convert_state.get("state") == "running":
+            return JSONResponse({"ok": False, "error": "上一個音檔還在轉換，等它做完再試"}, status_code=409)
+        ctrl.discard_source()
+        work = data_dir / "convert"
+        shutil.rmtree(work, ignore_errors=True)
+        return run(ctrl.convert_url, str(body.get("url") or ""), work)
+
+    @app.get("/api/convert/source")
+    def convert_source_file():
+        """下載好、等裁剪的聲音（介面上畫波形、試聽用；支援 Range，可以跳著播）。"""
+        p = ctrl.source_path()
+        if p is None:
+            return JSONResponse({"ok": False, "error": "沒有下載好的檔案"}, status_code=404)
+        media = {".webm": "audio/webm", ".m4a": "audio/mp4", ".mp4": "audio/mp4", ".opus": "audio/ogg",
+                 ".ogg": "audio/ogg", ".mp3": "audio/mpeg", ".wav": "audio/wav"}.get(p.suffix.lower())
+        return FileResponse(p, media_type=media or "application/octet-stream", headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/convert/source")
+    def convert_source(body: dict = Body(...)):
+        """從網址新增音效，第二步：{start, end, uvr} 用選好的那段轉換。"""
+        return run(ctrl.convert_source, body.get("start"), body.get("end"), bool(body.get("uvr")))
+
+    @app.post("/api/convert/discard")
+    def convert_discard():
+        return run(ctrl.discard_source)
+
+    # ---------- 音效板 ----------
+    def sound_call(fn, *args):
+        if ctrl.sounds is None:
+            return JSONResponse({"ok": False, "error": "音效板沒有啟用"}, status_code=400)
+        try:
+            return {"ok": True, **(fn(*args) or {})}
+        except KeyError as e:
+            return JSONResponse({"ok": False, "error": _msg(e)}, status_code=404)
+        except ValueError as e:
+            return JSONResponse({"ok": False, "error": _msg(e)}, status_code=400)
+
+    @app.post("/api/sounds/{sid}/play")
+    def sound_play(sid: str):
+        return sound_call(ctrl.play_sound, sid)
+
+    @app.post("/api/sounds/stop")
+    def sound_stop():
+        return sound_call(ctrl.stop_sound)
+
+    @app.post("/api/sounds/{sid}/rename")
+    def sound_rename(sid: str, body: dict = Body(...)):
+        return sound_call(ctrl.rename_sound, sid, str(body.get("name", "")))
+
+    @app.post("/api/sounds/{sid}/pitch")
+    def sound_pitch(sid: str, body: dict = Body(...)):
+        try:
+            pitch = int(body.get("pitch"))
+        except (TypeError, ValueError):
+            return JSONResponse({"ok": False, "error": "音高要是 −24 到 +24 的整數"}, status_code=400)
+        return sound_call(ctrl.repitch_sound, sid, pitch)
+
+    @app.post("/api/sounds/{sid}/delete")
+    def sound_delete(sid: str):
+        return sound_call(lambda: {"name": ctrl.delete_sound(sid)["name"]})
+
+    @app.post("/api/sounds/{sid}/restore")
+    def sound_restore(sid: str):
+        return sound_call(lambda: {"name": ctrl.restore_sound(sid)["name"]})
+
+    @app.get("/api/sounds/{sid}/file")
+    def sound_file(sid: str, download: bool = False):
+        if ctrl.sounds is None:
+            return JSONResponse({"ok": False, "error": "音效板沒有啟用"}, status_code=400)
+        try:
+            d, path = ctrl.sounds.get(sid), ctrl.sounds.path(sid)
+        except KeyError as e:
+            return JSONResponse({"ok": False, "error": _msg(e)}, status_code=404)
+        name = f"{d['name']}-{d['voice']}.wav" if d.get("voice") else f"{d['name']}.wav"
+        return FileResponse(path, media_type="audio/wav", filename=name if download else None)
+
+    # ---------- 存成音檔（data/takes） ----------
+    def take_call(fn, *args):
+        if ctrl.takes is None:
+            return JSONResponse({"ok": False, "error": "存成音檔沒有啟用"}, status_code=400)
+        return sound_call(fn, *args)
+
+    @app.get("/api/takes/{tid}/file")
+    def take_file(tid: str, download: bool = False):
+        if ctrl.takes is None:
+            return JSONResponse({"ok": False, "error": "存成音檔沒有啟用"}, status_code=400)
+        try:
+            d, path = ctrl.takes.get(tid), ctrl.takes.path(tid)
+        except KeyError as e:
+            return JSONResponse({"ok": False, "error": _msg(e)}, status_code=404)
+        name = f"{d['voice']}-{d['name']}" if d.get("voice") else d["name"]
+        name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", name).strip(" .") or "音檔"   # 檔名不能用的字元
+        return FileResponse(path, media_type="audio/wav", filename=f"{name}.wav" if download else None)
+
+    @app.post("/api/takes/{tid}/to-sound")
+    def take_to_sound(tid: str):
+        return take_call(lambda: {"name": ctrl.take_to_sound(tid)["name"]})
+
+    @app.post("/api/takes/{tid}/delete")
+    def take_delete(tid: str):
+        return take_call(lambda: {"name": ctrl.delete_take(tid)["name"]})
+
+    @app.post("/api/takes/{tid}/restore")
+    def take_restore(tid: str):
+        return take_call(lambda: {"name": ctrl.restore_take(tid)["name"]})
 
     # ---------- 聲音包 ----------
     @app.post("/api/voices/import")

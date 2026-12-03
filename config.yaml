@@ -3,7 +3,7 @@
 # 大部分參數也可以在網頁介面上即時調整
 
 app:
-  default_mode: clone                      # clone = 語音克隆（Whisper→GPT-SoVITS）, rvc = 即時變聲
+  default_mode: rvc                        # clone = 語音克隆（Whisper→GPT-SoVITS）, rvc = 即時變聲
   web_host: 127.0.0.1
   web_port: 8765
   open_browser: true

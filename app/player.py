@@ -1,4 +1,5 @@
-"""播放：把 TTS 吐出的 PCM 推進緩衝，OutputStream 從緩衝拿資料送到 VB-Cable（和選用的耳機監聽）。"""
+"""播放：把 TTS 吐出的 PCM 推進緩衝，OutputStream 從緩衝拿資料送到 VB-Cable（和選用的耳機監聽）。
+音效板的音效走另一條緩衝、混進去一起播，不會被講話的聲音排在後面或被 trim() 切掉。"""
 from __future__ import annotations
 
 import collections
@@ -38,6 +39,9 @@ def resample(pcm: np.ndarray, sr_in: int, sr_out: int) -> np.ndarray:
 class _Sink:
     """單一輸出裝置。緩衝是 deque of ndarray，callback 從頭取。"""
 
+    _fx = None      # 音效板正在播的音效（一次一個，新的取代舊的）
+    _fx_pos = 0
+
     def __init__(self, device, volume: float = 1.0):
         import sounddevice as sd
 
@@ -65,6 +69,20 @@ class _Sink:
     def clear(self):
         with self._lock:
             self._buf.clear()
+
+    def play_fx(self, pcm: np.ndarray):
+        pcm = soft_limit(pcm * self.volume if self.volume != 1.0 else pcm)
+        with self._lock:
+            self._fx, self._fx_pos = pcm, 0
+
+    def stop_fx(self):
+        with self._lock:
+            self._fx = None
+
+    @property
+    def fx_pending(self) -> int:
+        with self._lock:
+            return 0 if self._fx is None else len(self._fx) - self._fx_pos
 
     def trim(self, max_samples: int):
         """緩衝超過 max_samples 就丟掉最舊的資料。"""
@@ -97,6 +115,15 @@ class _Sink:
                     self._buf.popleft()
                 else:
                     self._buf[0] = head[take:]
+            fx = self._fx
+            if fx is not None:
+                n = min(frames, len(fx) - self._fx_pos)
+                out[:n] += fx[self._fx_pos:self._fx_pos + n]
+                self._fx_pos += n
+                if self._fx_pos >= len(fx):
+                    self._fx = None
+        if fx is not None:
+            out = soft_limit(out)       # 講話＋音效疊起來可能超過，平滑壓下來
         np.clip(out, -1.0, 1.0, out=out)
         outdata[:] = out[:, None]  # 單聲道複製到所有聲道
 
@@ -113,9 +140,16 @@ class _NullSink:
     channels = 1
     name = ""
     pending_samples = 0
+    fx_pending = 0
 
     def __init__(self, volume: float = 1.0):
         self.volume = volume
+
+    def play_fx(self, pcm):
+        pass
+
+    def stop_fx(self):
+        pass
 
     def start(self):
         pass
@@ -249,6 +283,19 @@ class Player:
     def clear(self):
         for s in self.sinks:
             s.clear()
+
+    def play_fx(self, sr: int, pcm: np.ndarray):
+        """音效板：混進輸出一起播（不影響講話的聲音）。"""
+        for s in self.sinks:
+            s.play_fx(resample(pcm, sr, s.sr))
+
+    def stop_fx(self):
+        for s in self.sinks:
+            s.stop_fx()
+
+    @property
+    def fx_playing(self) -> bool:
+        return self.main.fx_pending > 0
 
     def trim(self, max_seconds: float):
         for s in self.sinks:
