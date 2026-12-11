@@ -49,7 +49,7 @@ def env(tmp_path):
         def opener(self, url, timeout=0):
             if self.err:
                 raise self.err
-            return io.BytesIO(json.dumps(self.rel).encode() if url == update.LATEST_URL else self.data)
+            return io.BytesIO(json.dumps(self.rel if isinstance(self.rel, list) else [self.rel]).encode() if url == update.RELEASES_URL else self.data)
 
     e = Env()
     e.spawned, e.restarted, e.root, e.tmp = [], [], root, tmp_path
@@ -300,3 +300,135 @@ def test_make_update_failure_keeps_version(tmp_path):
     with pytest.raises(FileNotFoundError):
         make_update.make(tmp_path, version="2026.12.12")
     assert update.read_version(tmp_path)["version"] == "2026.12.10"
+
+
+# ---------- 隔了很多版才更新 ----------
+def test_skips_straight_to_newest_of_many(env):
+    """中間隔了 15 版：直接拿最新的，順序亂、有草稿／測試版／沒附更新檔的都不影響。"""
+    rels = [release(env.data, f"2026.12.{d}") for d in range(12, 27)]
+    for r in rels:
+        r["body"] = "改了 " + r["tag_name"]
+    rels += [{**release(env.data, "2027.5.1"), "prerelease": True}, {**release(env.data, "2027.6.1"), "draft": True},
+             {"tag_name": "v2027.1.1", "body": "完整包", "assets": [{"name": "full.rar", "browser_download_url": "x"}]},
+             {"tag_name": "亂寫", "assets": None, "body": None}]
+    env.rel = rels[::2] + rels[1::2]
+    env.up.check()
+    s = env.up.snapshot()
+    assert (s["state"], s["latest"]) == ("available", "2026.12.26")
+    assert s["notes"].index("v2026.12.26") < s["notes"].index("v2026.12.12")      # 沒更新到的每一版都列出來
+
+
+def test_only_full_package_release_is_not_an_update(env):
+    env.rel = [{"tag_name": "v2027.1.1", "body": "x", "assets": []}, release(env.data, "2026.12.11")]
+    env.up.check()
+    assert env.up.state == ""
+
+
+COMPAT = Path(__file__).resolve().parent / "compat"
+
+
+def _load(name):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("compat_" + name, COMPAT / f"{name}.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+def test_first_released_updater_can_install_todays_update(env, monkeypatch):
+    """別人手上最舊的更新程式（tests/compat 是 2026-12-11 第一版的原封不動副本，不要改）
+    要看得懂現在做出來的更新檔，換檔之後跟現在的程式一模一樣。"""
+    repo = Path(__file__).resolve().parent.parent
+    old, helper = _load("update_v1"), _load("apply_update_v1")
+    monkeypatch.setattr(make_update, "build_exe", lambda root: None)
+    vf = repo / update.VERSION_FILE
+    keep = vf.read_bytes()
+    exe = repo / make_update.EXE
+    made = not exe.exists()
+    if made:
+        exe.write_bytes(b"MZ")
+    try:
+        z = make_update.make(repo, version="2031.1.1", out=env.tmp / "vcl-update-2031.1.1.zip")
+    finally:
+        vf.write_bytes(keep)
+        if made:
+            exe.unlink()
+    data = Path(z["path"]).read_bytes()
+    rel = release(data, "2031.1.1")
+    import shutil
+    shutil.copyfile(COMPAT / "update_v1.py", env.root / "app/update.py")
+    spawned = []
+    up = old.Updater(root=env.root, spawn=spawned.append,
+                     opener=lambda url, timeout=0: io.BytesIO(json.dumps(rel).encode() if url == old.LATEST_URL else data))
+    monkeypatch.setattr(old, "__file__", str(COMPAT / "update.py"))
+    real_copy = shutil.copyfile
+    monkeypatch.setattr(old.shutil, "copyfile", lambda a, b: real_copy(COMPAT / "apply_update_v1.py", b))
+    up.check()
+    assert up.latest == "2031.1.1"
+    up.install_async()
+    finish(up)
+    assert up.state == "restarting", up.error
+    d = env.root / "data/update"
+    job = json.loads((d / "job.json").read_text(encoding="utf-8"))
+    helper.swap(env.root, d / "new", d / "backup", job["files"])
+    assert update.read_version(env.root)["version"] == "2031.1.1"
+    for f in job["files"]:
+        if f != update.VERSION_FILE and f != make_update.EXE:
+            assert (env.root / f).read_bytes() == (repo / f).read_bytes()
+    assert set(p.relative_to(repo).as_posix() for p in (repo / "app").rglob("*.py")) <= set(job["files"])
+
+
+def test_engine_change_stops_small_update(tmp_path):
+    """換了引擎或 Python 套件：舊版的人只拿到程式會打不開，做更新檔時就要擋下來。"""
+    sp = tmp_path / "runtime/Lib/site-packages"
+    (sp / "numpy-1.dist-info").mkdir(parents=True)
+    (tmp_path / "engines/rvc/infer").mkdir(parents=True)
+    (tmp_path / "engines/rvc/infer/a.py").write_text("x")
+    (tmp_path / "scripts/dev").mkdir(parents=True)
+    assert make_update.check_base(tmp_path, 1, False) == 1      # 第一次：記下來
+    assert make_update.check_base(tmp_path, 1, False) == 1
+    (sp / "newlib-2.dist-info").mkdir()
+    with pytest.raises(make_update.BaseChanged):
+        make_update.check_base(tmp_path, 1, False)
+    assert make_update.check_base(tmp_path, 1, True) == 2
+    assert make_update.check_base(tmp_path, 2, False) == 2
+
+
+def test_program_runs_without_slimmed_packages():
+    """打包時拿掉的套件（scripts/slim_rvc.txt）主程式不能一打開就 import。"""
+    repo = Path(__file__).resolve().parent.parent
+    prefix = "runtime/Lib/site-packages/"
+    gone = [ln.strip()[len(prefix):] for ln in (repo / "scripts/slim_rvc.txt").read_text(encoding="utf-8").splitlines()
+            if ln.startswith(prefix)]
+    assert "torch" in gone and "onnxruntime" in gone
+    code = f"""import sys
+class Gone:
+    def find_spec(self, name, path=None, target=None):
+        if name.split('.')[0] in {set(gone)!r}: raise ModuleNotFoundError(name)
+sys.meta_path.insert(0, Gone())
+import main, app.controller, app.web, app.player, app.audio_io, app.engines, app.rewrite, app.rvc_client, app.sounds
+import app.tts_client, app.voices, app.update, app.desktop, app.gpu, app.ytdl, app.winutil, app.segmenter, app.pipeline, app.stt
+import av, keyboard, sounddevice, uvicorn, websockets, certifi, scipy.signal
+print('fine')"""
+    r = subprocess.run([sys.executable, "-X", "utf8", "-c", code], cwd=repo, capture_output=True, text=True, timeout=60,
+                       encoding="utf-8")
+    assert r.stdout.strip() == "fine", r.stderr
+
+
+def test_voice_pack_export_imports_back(tmp_path, monkeypatch):
+    """打包工具做的聲音包：只有即時變聲要的檔案，匯入後能用。"""
+    import pack_ui
+
+    from app.voices import VoiceBank
+    d = tmp_path / "voices" / "alice"
+    (d / "rvc").mkdir(parents=True)
+    (d / "voice.yaml").write_text("name: Alice\nrvc: {pitch: 3}\n", encoding="utf-8")
+    for n in ("ref.wav", "ref.txt", "a.ckpt", "rvc/m.pth", "rvc/added_x.index", "rvc/trained_x.index", "rvc/notes.txt"):
+        (d / n).write_bytes(b"x" * 100)
+    monkeypatch.setattr(pack_ui, "ROOT", tmp_path)
+    out = tmp_path / "out" / "alice.zip"
+    assert sum(pack_ui.export_voice("alice", out)) > 200
+    assert sorted(zipfile.ZipFile(out).namelist()) == ["alice/rvc/added_x.index", "alice/rvc/m.pth", "alice/voice.yaml"]
+    bank = VoiceBank(tmp_path / "v2", None, overrides_path=tmp_path / "o.json", trash_dir=tmp_path / "t")
+    key = bank.import_zip(out)
+    assert bank.voices[key].has_rvc and bank.voices[key].rvc["pitch"] == 3

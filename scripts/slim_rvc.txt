@@ -1,0 +1,49 @@
+# 「只有即時變聲」版打包時不放的東西（package.ps1 -Edition rvc 會讀；一行一個路徑，* 萬用字元只能用在最後一段）。
+# 只影響打包，不會動這台的資料夾。改了之後要跑 scripts/dev/check_package.py 實測。
+# 主程式：語音克隆才用得到的（Whisper、自動斷句、torch）
+runtime/Lib/site-packages/nvidia
+runtime/Lib/site-packages/torch
+runtime/Lib/site-packages/torchaudio
+runtime/Lib/site-packages/torchgen
+runtime/Lib/site-packages/functorch
+runtime/Lib/site-packages/silero_vad
+runtime/Lib/site-packages/faster_whisper
+runtime/Lib/site-packages/ctranslate2
+runtime/Lib/site-packages/onnxruntime
+runtime/Lib/site-packages/hf_xet
+runtime/Lib/site-packages/huggingface_hub
+runtime/Lib/site-packages/tokenizers
+runtime/Lib/site-packages/sympy
+runtime/Lib/site-packages/mpmath
+runtime/Lib/site-packages/networkx
+runtime/Lib/site-packages/pip
+# 變聲引擎：整合包附的訓練、網頁介面、AMD（DirectML）、ONNX 匯出工具，推論用不到
+engines/rvc/assets/rmvpe/rmvpe.onnx
+engines/rvc/runtime/Lib/site-packages/onnxruntime
+engines/rvc/runtime/Lib/site-packages/onnxruntime-dml
+engines/rvc/runtime/Lib/site-packages/torch_directml
+engines/rvc/runtime/Lib/site-packages/torch_directml_native.cp39-win_amd64.pyd
+engines/rvc/runtime/Lib/site-packages/onnx
+engines/rvc/runtime/Lib/site-packages/onnxconverter_common
+engines/rvc/runtime/Lib/site-packages/skl2onnx
+engines/rvc/runtime/Lib/site-packages/gradio
+engines/rvc/runtime/Lib/site-packages/altair
+engines/rvc/runtime/Lib/site-packages/pandas
+engines/rvc/runtime/Lib/site-packages/matplotlib
+engines/rvc/runtime/Lib/site-packages/mpl_toolkits
+engines/rvc/runtime/Lib/site-packages/matplotlib-3.6.2-py3.9-nspkg.pth
+engines/rvc/runtime/Lib/site-packages/fontTools
+engines/rvc/runtime/Lib/site-packages/networkx
+engines/rvc/runtime/Lib/site-packages/grpc
+engines/rvc/runtime/Lib/site-packages/tensorboard_data_server
+engines/rvc/runtime/Lib/site-packages/tensorboard_plugin_wit
+engines/rvc/runtime/Lib/site-packages/Crypto
+engines/rvc/runtime/Lib/site-packages/Cython
+engines/rvc/runtime/Lib/site-packages/pyximport
+engines/rvc/runtime/Lib/site-packages/PySimpleGUI
+engines/rvc/runtime/Lib/site-packages/FreeSimpleGUI
+engines/rvc/runtime/Lib/site-packages/ttkbootstrap
+engines/rvc/runtime/Lib/site-packages/pythonwin
+engines/rvc/runtime/Lib/site-packages/PyWin32.chm
+engines/rvc/runtime/Lib/site-packages/pip
+engines/rvc/runtime/Lib/site-packages/torch/include

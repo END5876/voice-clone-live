@@ -4,14 +4,15 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -Voices alice,bob # 只包這幾位
 #   -Compression store  不壓縮，最快（檔案比較大）
 #   -Compression small  壓得比較小，但要很久
-#   -Edition rvc        只有即時變聲的版本：不放語音克隆引擎和 Whisper，聲音只放 voice.yaml 和 rvc\（約 10 GB）
-#                       之後把 engines\gpt-sovits 和 models\whisper 複製進去，重開就會有語音克隆
+#   -Edition rvc        只有即時變聲的版本：不放語音克隆引擎和它用的套件（清單在 scripts\slim_rvc.txt），聲音只放 voice.yaml 和 rvc\
+#   -NoVoices           本體包：不放任何聲音，聲音另外用聲音包給（打包工具的「聲音包」）
 #   -DryRun             只列出會放進去的東西和大小，不打包
 param(
     [string[]]$Voices = @(),
     [ValidateSet("full", "rvc")] [string]$Edition = "full",
     [ValidateSet("fast", "store", "small")] [string]$Compression = "fast",
     [string]$Out = "",
+    [switch]$NoVoices,
     [switch]$DryRun
 )
 $ErrorActionPreference = "Stop"
@@ -59,6 +60,7 @@ $all = Get-ChildItem (Join-Path $root "voices") -Directory | Where-Object { $_.N
 $Voices = @($Voices | ForEach-Object { $_ -split "," } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 $picked = $Voices.Count -gt 0
 if (-not $picked) { $Voices = $all }
+if ($NoVoices) { $Voices = @(); $picked = $false }
 foreach ($v in $Voices) { if ($all -notcontains $v) { throw "voices\ 裡沒有 $v（有：$($all -join '、')）" } }
 # 有沒有即時變聲的模型（跟 app\voices.py 一樣：rvc\ 底下有 .pth）
 function Test-Rvc($v) { [bool](Get-ChildItem (Join-Path $root "voices\$v\rvc") -Filter "*.pth" -ErrorAction SilentlyContinue) }
@@ -84,6 +86,12 @@ if ($rvcOnly) {
 $members = @($items | ForEach-Object { "$name/$_" }) + $voiceMembers
 $excludes = @("*/__pycache__", "*.pyc", "$name/engines/rvc/TEMP", "$name/engines/gpt-sovits/TEMP",
               "$name/engines/*/logs/*", "$name/runtime/Scripts", "$name/scripts/dev")
+if ($rvcOnly) {
+    # 只有即時變聲用不到的套件（Whisper、torch CPU 版、引擎附的訓練工具…）
+    $slim = @(Get-Content (Join-Path $PSScriptRoot "slim_rvc.txt") -Encoding UTF8 | ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith("#") })
+    foreach ($s in $slim) { if (-not (Test-Path (Join-Path $root $s))) { Write-Host "（瘦身清單裡的 $s 本來就沒有，略過）" } }
+    $excludes += @($slim | ForEach-Object { "$name/$_" })
+}
 # WinRAR 壓縮等級：-m0 不壓縮、-m1 最快、-m5 最好
 $opt = @{ fast = "1"; small = "5"; store = "0" }[$Compression]
 
@@ -94,6 +102,12 @@ if ($DryRun) {
         $p = Join-Path $parent ($m -replace "/", "\")
         $size = if (Test-Path $p -PathType Leaf) { (Get-Item $p).Length }
                 else { (Get-ChildItem $p -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum }
+        if ($rvcOnly -and (Test-Path $p -PathType Container)) {
+            foreach ($s in $slim) {
+                $sp = Join-Path $root ($s -replace "/", "\")
+                if ($sp.StartsWith($p + "\") -and (Test-Path $sp)) { $size -= (Get-ChildItem $sp -Recurse -File -Force | Measure-Object Length -Sum).Sum }
+            }
+        }
         $total += $size
         "{0,8:N2} GB  {1}" -f ($size / 1GB), $m
     }
@@ -105,12 +119,13 @@ $rar = @("$env:ProgramFiles\WinRAR\Rar.exe", "${env:ProgramFiles(x86)}\WinRAR\Ra
 if (-not $rar) { throw "找不到 WinRAR（C:\Program Files\WinRAR\Rar.exe）。先安裝 WinRAR" }
 
 $suffix = if ($rvcOnly) { "-rvc" } else { "" }
+if (-not $Out -and $rvcOnly -and $NoVoices) { $Out = Join-Path $root ("dist\變聲裊器-本體-" + (Get-Date -Format "yyyyMMdd") + ".rar") }
 if (-not $Out) { $Out = Join-Path $root ("dist\$name$suffix-" + (Get-Date -Format "yyyyMMdd") + ".rar") }
 New-Item -ItemType Directory -Force (Split-Path -Parent $Out) | Out-Null
 if (Test-Path $Out) { Remove-Item $Out }
 
 $label = if ($rvcOnly) { "只有即時變聲的版本" } else { "完整版" }
-Write-Host "打包$label，$($Voices.Count) 個聲音：$($Voices -join '、')"
+if ($Voices.Count) { Write-Host "打包$label，$($Voices.Count) 個聲音：$($Voices -join '、')" } else { Write-Host "打包$label，不含聲音" }
 Write-Host "輸出：$Out（檔案很大，要等一段時間）"
 # RAR5 格式（Windows 11 檔案總管也能直接解）；從上一層執行，壓縮檔裡的路徑以 voice-clone-live\ 開頭
 # 一定要 -r0 不能 -r：-r 會把 main.py、config.yaml 這種單一檔名當成「每一層都找」，把 .venv、engines\gpt-sovits 裡同名的檔案也帶進來

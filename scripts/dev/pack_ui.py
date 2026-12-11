@@ -1,4 +1,4 @@
-"""打包工具：在網頁上勾選要包的聲音，按下去跑 scripts\\package.ps1 -Edition rvc。
+"""打包工具（網頁）：發布更新（make_update.py）、本體包（package.ps1 -Edition rvc -NoVoices）、聲音包（一個聲音一個 zip）。
 
     scripts\\dev\\打包工具.bat          （或 runtime\\python.exe -X utf8 scripts\\dev\\pack_ui.py）
 
@@ -16,6 +16,7 @@ import sys
 import threading
 import time
 import webbrowser
+import zipfile
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -36,6 +37,15 @@ BASE_ITEMS = ["變聲裊器.exe", "app", "rvc_bridge", "scripts", "runtime", "co
               "requirements.txt", "start.bat", "使用說明.txt", "疑難排解-給AI看.md", "drivers", "engines/rvc", "engines/yt-dlp",
               "engines/ffmpeg"]
 COMPRESSION = ("fast", "store", "small")
+
+
+VOICE_DIR = DIST / "聲音包"
+
+
+def slim_paths() -> list[Path]:
+    """打包時不放的東西（跟 package.ps1 讀同一份清單）。"""
+    lines = (ROOT / "scripts" / "slim_rvc.txt").read_text(encoding="utf-8").splitlines()
+    return [ROOT / s.strip() for s in lines if s.strip() and not s.startswith("#")]
 
 
 def dir_size(p: Path) -> int:
@@ -87,7 +97,7 @@ def list_voices() -> list[dict]:
 def list_dist() -> list[dict]:
     if not DIST.is_dir():
         return []
-    files = sorted(DIST.glob("*.rar"), key=lambda p: p.stat().st_mtime, reverse=True)
+    files = sorted([*DIST.glob("*.rar"), *DIST.glob("*.zip")], key=lambda p: p.stat().st_mtime, reverse=True)
     return [{"name": p.name, "size": p.stat().st_size, "time": p.stat().st_mtime} for p in files]
 
 
@@ -97,7 +107,8 @@ class Base:
 
     @classmethod
     def compute(cls):
-        cls.size = sum(dir_size(ROOT / i) for i in BASE_ITEMS if (ROOT / i).exists())
+        cls.size = (sum(dir_size(ROOT / i) for i in BASE_ITEMS if (ROOT / i).exists())
+                    - sum(dir_size(p) for p in slim_paths() if p.exists()) - dir_size(ROOT / "engines" / "rvc" / "TEMP"))
 
 
 class Job:
@@ -134,9 +145,9 @@ class Job:
             self.state, self.started = "running", time.time()
             self.voices, self.compression = voices, compression
         script = ROOT / "scripts" / "package.ps1"
-        vlist = ",".join(voices).replace("'", "''")
+        which = "-Voices '{}'".format(",".join(voices).replace("'", "''")) if voices else "-NoVoices"
         cmd = ("[Console]::OutputEncoding = [Text.Encoding]::UTF8; $ErrorActionPreference = 'Stop'; "
-               f"& '{script}' -Edition rvc -Voices '{vlist}' -Compression {compression}")
+               f"& '{script}' -Edition rvc {which} -Compression {compression}")
         self.proc = subprocess.Popen(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", cmd],
                                      cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
         threading.Thread(target=self._read, daemon=True).start()
@@ -219,14 +230,85 @@ class Job:
 JOB = Job()
 
 
+class VoiceJob:
+    """聲音包：每個聲音一個 zip（voice.yaml＋rvc，拖進變聲裊器就能用），放在 dist\\聲音包。"""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.state, self.done, self.total, self.current, self.error, self.percent = "idle", 0, 0, "", "", 0
+
+    def snapshot(self) -> dict:
+        with self.lock:
+            return {"state": self.state, "done": self.done, "total": self.total, "current": self.current,
+                    "error": self.error, "percent": self.percent}
+
+    def start(self, keys: list[str]):
+        with self.lock:
+            if self.state == "running":
+                raise ValueError("已經在做聲音包了")
+            self.state, self.done, self.total, self.error, self.percent = "running", 0, len(keys), "", 0
+        threading.Thread(target=self._run, args=(keys,), daemon=True).start()
+
+    def _run(self, keys):
+        try:
+            total, copied = max(1, sum(f.stat().st_size for k in keys for f in voice_files(k))), 0
+            for k in keys:
+                self.current = k
+                for n in export_voice(k, VOICE_DIR / f"{k}.zip"):
+                    copied += n
+                    self.percent = min(99, copied * 100 // total)
+                self.done += 1
+            with self.lock:
+                self.state, self.percent = "done", 100
+        except Exception as e:  # noqa: BLE001
+            with self.lock:
+                self.state, self.error = "error", f"{self.current} 沒做成：{e}"
+
+
+def voice_files(key: str) -> list[Path]:
+    """聲音包裡放的：即時變聲要的就好（參考音、語音克隆權重不放）。索引只放 added_（trained_ 不能用）。"""
+    d = ROOT / "voices" / key
+    out = [d / "voice.yaml"] if (d / "voice.yaml").exists() else []
+    return out + sorted(f for f in (d / "rvc").rglob("*")
+                        if f.is_file() and f.suffix in (".pth", ".index") and not f.name.startswith("trained_"))
+
+
+def _zip_info(f: Path, name: str) -> zipfile.ZipInfo:
+    zi = zipfile.ZipInfo.from_file(f, name)
+    zi.compress_type = zipfile.ZIP_DEFLATED
+    return zi
+
+
+def export_voice(key: str, out: Path):
+    """寫成 zip，一路 yield 寫了多少位元組。模型檔壓不太小，用最快的壓縮。"""
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_name(out.name + ".part")
+    try:
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as z:
+            for f in voice_files(key):
+                name = f"{key}/{f.relative_to(ROOT / 'voices' / key).as_posix()}"
+                with open(f, "rb") as src, z.open(_zip_info(f, name), "w", force_zip64=True) as dst:
+                    while chunk := src.read(1 << 20):
+                        dst.write(chunk)
+                        yield len(chunk)
+        tmp.replace(out)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+VOICES = VoiceJob()
+
+
 def info() -> dict:
     prefs = read_json(PREFS, {})
-    today = DIST / f"{ROOT.name}-rvc-{time.strftime('%Y%m%d')}.rar"
+    today = DIST / f"變聲裊器-本體-{time.strftime('%Y%m%d')}.rar"
     free = shutil.disk_usage(ROOT).free
     return {"voices": list_voices(), "dist": list_dist(), "base": Base.size, "free": free,
             "today": today.name if today.exists() else None,
             "picked": prefs.get("voices"), "compression": prefs.get("compression", "fast"),
             "version": make_update.read_version(ROOT)["version"],
+            "voice_dir": VOICE_DIR.is_dir(),
             "app_running": not _port_free(8765)}
 
 
@@ -268,7 +350,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/info":
             return self._send(200, info())
         if self.path == "/api/status":
-            return self._send(200, JOB.snapshot())
+            return self._send(200, {**JOB.snapshot(), "voice_job": VOICES.snapshot()})
         self._send(404, {"error": "not found"})
 
     def do_POST(self):
@@ -282,18 +364,30 @@ class Handler(BaseHTTPRequestHandler):
                 voices = [str(v) for v in body.get("voices") or []]
                 comp = body.get("compression", "fast")
                 have = {v["key"]: v for v in list_voices()}
-                if not voices:
-                    raise ValueError("至少選一個聲音")
+                if VOICES.snapshot()["state"] == "running":
+                    raise ValueError("正在做聲音包，等它做完再打包")
                 bad = [v for v in voices if v not in have or not have[v]["rvc"]]
                 if bad:
                     raise ValueError(f"這些聲音不能放進去：{'、'.join(bad)}")
                 if comp not in COMPRESSION:
                     raise ValueError("壓縮方式不對")
                 PREFS.parent.mkdir(exist_ok=True)
-                PREFS.write_text(json.dumps({"voices": voices, "compression": comp}, ensure_ascii=False, indent=2),
+                PREFS.write_text(json.dumps({**read_json(PREFS, {}), "compression": comp}, ensure_ascii=False, indent=2),
                                  encoding="utf-8")
                 JOB.start(voices, comp)
                 return self._send(200, JOB.snapshot())
+            if self.path == "/api/voices":
+                have = {v["key"] for v in list_voices() if v["rvc"]}
+                keys = [str(v) for v in body.get("voices") or [] if str(v) in have]
+                if not keys:
+                    raise ValueError("至少選一個聲音")
+                if JOB.snapshot()["state"] == "running":
+                    raise ValueError("正在打包，等它做完再做聲音包")
+                PREFS.parent.mkdir(exist_ok=True)
+                PREFS.write_text(json.dumps({**read_json(PREFS, {}), "voices": keys}, ensure_ascii=False, indent=2),
+                                 encoding="utf-8")
+                VOICES.start(keys)
+                return self._send(200, VOICES.snapshot())
             if self.path == "/api/update":
                 if JOB.snapshot()["state"] == "running":
                     raise ValueError("正在打包，等它做完再做更新檔")
@@ -305,6 +399,10 @@ class Handler(BaseHTTPRequestHandler):
                 JOB.cancel()
                 return self._send(200, JOB.snapshot())
             if self.path == "/api/reveal":
+                if body.get("voices"):
+                    VOICE_DIR.mkdir(parents=True, exist_ok=True)
+                    subprocess.Popen(["explorer", str(VOICE_DIR)])
+                    return self._send(200, {"ok": True})
                 name = Path(str(body.get("name") or "")).name
                 target = DIST / name
                 if name and target.exists():

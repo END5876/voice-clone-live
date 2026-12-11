@@ -23,7 +23,7 @@ import zipfile
 from pathlib import Path, PurePosixPath
 
 REPO = "END5876/voice-clone-live"
-LATEST_URL = f"https://api.github.com/repos/{REPO}/releases/latest"
+RELEASES_URL = f"https://api.github.com/repos/{REPO}/releases?per_page=30"
 DOWNLOAD_PREFIX = f"https://github.com/{REPO}/releases/download/"
 ASSET = re.compile(r"vcl-update-[0-9.]+\.zip")
 CHECK_EVERY_S = 12 * 3600
@@ -179,21 +179,30 @@ class Updater:
 
     def _fetch_latest(self) -> dict | None:
         try:
-            with self.opener(LATEST_URL) as r:
-                rel = json.loads(r.read(2_000_000))
+            with self.opener(RELEASES_URL) as r:
+                rels = json.loads(r.read(5_000_000))
         except urllib.error.HTTPError as e:
             if e.code == 404:           # 還沒發布過任何版本
                 return None
             raise
-        version = str(rel.get("tag_name") or "").lstrip("vV")
-        if parse_version(version) <= parse_version(self.info["version"]):
-            return None
-        for a in rel.get("assets") or []:
-            url = str(a.get("browser_download_url") or "")
-            if ASSET.fullmatch(str(a.get("name") or "")) and url.startswith(DOWNLOAD_PREFIX):
-                return {"version": version, "notes": str(rel.get("body") or "").strip()[:600], "url": url,
-                        "size": int(a.get("size") or 0), "digest": str(a.get("digest") or "")}
-        return None                     # 這一版沒有附更新檔
+        # 更新檔是完整的程式，不管隔了幾版都直接跳到最新的；沒附更新檔的 Release（例如只放完整包）略過
+        found, notes = None, []
+        mine = parse_version(self.info["version"])
+        for rel in sorted((r for r in rels if not r.get("draft") and not r.get("prerelease")),
+                          key=lambda r: parse_version(r.get("tag_name")), reverse=True):
+            version = str(rel.get("tag_name") or "").strip().lstrip("vV")
+            if parse_version(version) <= mine:
+                break
+            if body := str(rel.get("body") or "").strip():
+                notes.append(body)      # 中間沒更新到的版本改了什麼也一起列，新的在上面
+            for a in rel.get("assets") or []:
+                url = str(a.get("browser_download_url") or "")
+                if not found and ASSET.fullmatch(str(a.get("name") or "")) and url.startswith(DOWNLOAD_PREFIX):
+                    found = {"version": version, "url": url, "size": int(a.get("size") or 0),
+                             "digest": str(a.get("digest") or "")}
+        if found:
+            found["notes"] = "\n".join(notes)[:600]
+        return found
 
     # ---------- 安裝 ----------
     def install_async(self):

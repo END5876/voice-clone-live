@@ -87,23 +87,27 @@ py -3.12 -m venv .venv
 
 ## 打包分享
 
+雙擊 `scripts\dev\打包工具.bat`，網頁上有三樣：
+
+| 要給 | 做什麼 | 輸出 |
+| --- | --- | --- |
+| 已經有程式的人 | **發布更新**（見下一節） | `dist\vcl-update-<版本>.zip`，不到 1 MB |
+| 第一次用的人 | **本體包**：只有即時變聲、不含聲音 | `dist\變聲裊器-本體-日期.rar`，3.2 GB（壓縮前 6.4 GB），約 35 秒 |
+| 想加聲音的人 | **聲音包**：每個聲音一個 zip（`voice.yaml`＋`rvc\`），拖進變聲裊器就能用 | `dist\聲音包\<名字>.zip` |
+
+本體包裡的程式舊了沒關係，對方打開按「更新」就好；**換引擎或 Python 套件時才要重新打包**。指令：
+
 ```bat
-powershell -ExecutionPolicy Bypass -File scripts\package.ps1                      :: 包含 voices\ 所有聲音
-powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -Voices alice,bob  :: 只包這幾位
-powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -Edition rvc       :: 只有即時變聲的版本
-powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -Edition rvc -DryRun   :: 只列出會放什麼、多大，不打包
+powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -Edition rvc -NoVoices           :: 本體包
+powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -Edition rvc -Voices alice,bob  :: 把聲音也包進去
+powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -Edition rvc -NoVoices -DryRun  :: 只列出會放什麼、多大
+.venv\Scripts\python -X utf8 scripts\dev\check_package.py D:\某處\voice-clone-live alice,bob   :: 解壓後實測全部功能
 ```
 
-輸出在 `dist\voice-clone-live-日期.rar`（只有即時變聲的版本是 `voice-clone-live-rvc-日期.rar`）。要先裝 WinRAR（用 `C:\Program Files\WinRAR\Rar.exe`，RAR5、所有核心一起壓）；Windows 內建的 `tar` 壓 7z 太慢，不用了。對方用 Windows 11 的檔案總管或 WinRAR 解壓。不會打包 `.venv`、`data`、`logs`、`tests`、`scripts\dev`、`__pycache__`。`Rar.exe` 一定要用 `-r0`：`-r` 會把 `main.py`、`config.yaml` 這種單一檔名每一層都找，把 `.venv`、`engines\gpt-sovits` 裡同名的檔案也帶進去（實際發生過）。
-
-| 版本 | 內容 | 壓縮前 | .rar（`fast`） |
-| --- | --- | --- | --- |
-| 完整版 | 全部 | 約 23 GB | 還沒產出過 |
-| 只有即時變聲（`-Edition rvc`） | 不放 `engines\gpt-sovits`、`models\whisper`；聲音只放 `voice.yaml` 和 `rvc\`，沒有 RVC 模型的聲音略過（用 `-Voices` 指定到這種聲音會擋下來） | 約 11 GB | 6.0 GB（cu128 引擎；cu118 時 5.3 GB），壓 1–2 分鐘、解壓 1.3 分鐘 |
-
-程式用 `engines\gpt-sovits\runtime\python.exe` 在不在判斷有沒有語音克隆（`app/engines.py` 的 `clone_installed()`），沒有就藏起模式切換、停用切換模式和 AI 整理句子的快捷鍵、設定引導最後一步改成「聽聽看」（暫時打開側音到選的裝置）。之後把 `engines\gpt-sovits` 和 `models\whisper` 複製進去，重開就變成完整版（聲音還要換成有 ref.wav 的聲音包）。主程式的 `runtime\` 兩個版本一樣，沒有拿掉 Whisper 用的 cuBLAS（約 1 GB），升級時才不用換。
-
-之後只想分享新的聲音，不用重新打包整個程式：介面上「⋯」→「匯出」，把 zip 傳給對方，拖進網頁就好。
+- 即時變聲用不到的套件（Whisper、主程式的 torch、cuBLAS、引擎附的訓練與網頁工具…）列在 `scripts\slim_rvc.txt`，打包時排除，不動這台的資料夾。改了清單要用 `check_package.py` 實測。所以即時變聲版**不能**再靠複製 `engines\gpt-sovits` 變成完整版。
+- 要先裝 WinRAR（RAR5）。對方用 Windows 11 檔案總管或 WinRAR 解壓。`Rar.exe` 一定要用 `-r0`：`-r` 會把 `main.py` 這種單一檔名每一層都找，把 `.venv`、`engines\gpt-sovits` 裡同名的檔案也帶進去（實際發生過）。
+- 不會打包 `.venv`、`data`、`logs`、`tests`、`scripts\dev`、`__pycache__`。
+- 沒有 `engines\gpt-sovits\runtime\python.exe` 就是只有即時變聲（`app/engines.py` 的 `clone_installed()`）：藏起模式切換、停用相關快捷鍵、設定引導最後一步改成「聽聽看」。
 
 ## 發布更新（一鍵更新）
 
@@ -114,7 +118,10 @@ powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -Edition rvc -DryRu
 
 - `app\update.py` 檢查、下載、核對（GitHub 給的 SHA256＋`update.json` 裡每個檔案的 SHA256）；`app\apply_update.py` 複製到 `data\update\` 執行：等主程式結束 → 換檔 → 打開新版 → 2 分鐘內開不起來就換回舊的。紀錄在 `logs\update.log`。
 - 有 `.git` 的資料夾（開發機）不會更新。`data`、`voices`、`logs`、`config.yaml` 一律不碰，所以**新設定的預設值要寫在 `app\config.py`**，只改 `config.yaml` 舊使用者拿不到。
-- 換引擎、runtime 這種小檔裝不下的：把 `app\version.json` 的 `base` 加一，舊的會被告知要拿新的完整包。
+- 更新檔是完整的程式，**隔了幾版都直接跳到最新**，不用一版一版更新；沒更新到的版本說明會一起列出來。
+- 換引擎、Python 套件這種小檔裝不下的：`make_update.py` 會發現跟 `scripts\dev\base.json` 記的不一樣、擋下來；確定真的換過才用 `--new-base`（`base` 加一，舊的會被告知要拿新的本體包），並重新打包本體包。
+- `tests\compat\` 是第一版更新程式的副本，測試用它裝現在的更新檔，確保最舊的使用者也更新得了，**不要改**；`update.json` 的格式（version、base、files）和更新檔的檔名規則也不能改。
+- GitHub 上標「Latest」的 Release 一定要附更新檔（第一版的更新程式只看 Latest），不要另外開一個只放完整包的 Release。
 - 2026-12-11 以前的舊版沒有更新功能：`make_update.py --with-extras` 做一個給他們手動解壓蓋過去（含 ffmpeg、VC++ 執行元件）。
 
 ## 新增聲音
