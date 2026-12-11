@@ -106,6 +106,14 @@ header{position:sticky;top:0;z-index:50;display:flex;align-items:center;gap:20px
 /* 需要處理的問題：常駐橫幅，解決才消失 */
 .banner{display:flex;align-items:center;gap:12px;background:var(--danger-bg);border-radius:var(--r-md);padding:10px 12px 10px 14px}
 .banner .msg{flex:1;min-width:0}
+/* 有新版本：不是錯誤，用強調色 */
+#up-banner{background:var(--accent-tint);flex-wrap:wrap}
+#up-banner .msg{flex:1 1 220px}
+#up-banner .up-btns{display:flex;gap:8px;margin-left:auto}
+#up-banner .notes{color:var(--text-2);white-space:pre-line;font-size:13.5px}
+#up-banner .notes:empty{display:none}
+#up-banner .btn-primary{background:var(--accent);color:var(--on-accent)}
+#up-banner .up-err{color:var(--danger);display:flex;gap:8px;align-items:center}
 a.btn{display:inline-flex;align-items:center;text-decoration:none}
 .banner .btn{flex:none}
 
@@ -194,6 +202,8 @@ body.raw .stage .out-seg,body.raw .stage .controls,body.raw .stage .only-rvc,bod
 .friends-empty b{font-size:15px}
 .friends-empty .row{display:flex;gap:8px;flex-wrap:wrap}
 .card-foot{margin-top:8px;padding-left:2px}
+#ver-row{display:flex;flex-wrap:wrap;align-items:center;gap:4px 18px}
+#ver-row .btn-text{margin:-6px -10px -6px 0}
 .card h2 .acts{display:flex;align-items:center;gap:14px}
 
 /* 選單（浮層才有陰影） */
@@ -573,6 +583,7 @@ ul.su-tips{margin:0;padding-left:20px;color:var(--text-2);display:grid;gap:4px}
 <div class="layout">
   <main class="main">
     <div class="banner" id="ws-banner" role="alert" hidden><span class="ic" aria-hidden="true">!</span><span class="msg">跟變聲裊器斷線了，正在重新連線…</span></div>
+    <div class="banner" id="up-banner" role="status" hidden><div class="msg"><b id="up-title"></b><div class="notes" id="up-notes"></div><div class="up-err" id="up-err" hidden><span class="ic" aria-hidden="true">!</span><span></span></div></div><div class="up-btns"><button class="btn" id="up-later">稍後</button><button class="btn btn-primary" id="up-go">更新</button></div></div>
     <div class="banner" id="cable-banner" role="alert" hidden><span class="ic" aria-hidden="true">!</span><span class="msg" id="cable-banner-text"></span><button class="btn" id="cable-setup">打開安裝檔</button><a class="btn" id="cable-dl" href="https://vb-audio.com/Cable/" target="_blank" rel="noopener">下載 VB-CABLE</a></div>
     <div class="banner gpu-banner" role="alert" hidden><span class="ic" aria-hidden="true">!</span><span class="msg"></span><a class="btn" href="https://www.nvidia.com/zh-tw/drivers/" target="_blank" rel="noopener">下載驅動</a></div>
     <div class="banner" id="notice" role="alert" hidden><span class="ic" aria-hidden="true">!</span><span class="msg" id="notice-text"></span><button class="btn" id="reconnect">重新連線</button></div>
@@ -788,6 +799,7 @@ ul.su-tips{margin:0;padding-left:20px;color:var(--text-2);display:grid;gap:4px}
       <div class="note keys-note">點一下按鍵，再按想換成的鍵</div>
     </details>
     <div class="card-foot"><button class="btn-text" id="setup-again">重新跑一次設定引導</button></div>
+    <div class="card-foot" id="ver-row" hidden><span class="note" id="ver"></span> <button class="btn-text" id="up-check">檢查更新</button></div>
   </section>
 </div>
 <div id="toasts"></div>
@@ -1244,8 +1256,39 @@ function gpuUI(){
   });
 }
 
+// 更新（snapshot()["update"]，app/update.py）：有新版時頂端提示，設定最下面有版本與「檢查更新」
+let UP_VER = null, UP_LATER = null;
+function upBusy(){ return !!S && (S.update || {}).state === "restarting"; }
+function updateUI(){
+  const u = S.update || {};
+  // 更新完重開、版本變了：網頁也要換成新的
+  if(UP_VER && u.version && u.version !== UP_VER){ sessionStorage.setItem("vcl-updated", u.version); location.reload(); return; }
+  if(u.version) UP_VER = u.version;
+  const busy = u.state === "downloading" || u.state === "restarting";
+  $("#up-banner").hidden = !(busy || (u.state === "available" && UP_LATER !== u.latest));
+  $("#up-title").textContent = u.state === "downloading" ? `正在下載更新${u.percent ? `（${u.percent}%）` : "…"}`
+    : u.state === "restarting" ? "正在安裝更新，變聲裊器會自動重開，不要關掉這個視窗"
+    : `有新版本 ${u.latest}`;
+  $("#up-notes").textContent = busy ? "" : u.notes || "";
+  $("#up-err").hidden = busy || !u.error;
+  $("#up-err").lastElementChild.textContent = u.error || "";
+  $("#up-go").hidden = $("#up-later").hidden = busy;
+  $("#ver-row").hidden = !u.version;
+  $("#ver").textContent = u.version ? `版本 ${u.version}` + (u.state === "available" ? `，有新版本 ${u.latest}`
+    : u.error ? `，${u.error}` : u.checked ? "，已經是最新的" : "") : "";
+  const c = $("#up-check");
+  c.hidden = !u.enabled || busy;
+  c.disabled = u.state === "checking";
+  c.textContent = u.state === "available" ? "更新" : u.state === "checking" ? "檢查中…" : "檢查更新";
+}
+$("#up-go").onclick = () => api("/api/update/install");
+$("#up-later").onclick = () => { UP_LATER = S.update.latest; updateUI(); };
+$("#up-check").onclick = () => { UP_LATER = null; api(S.update.state === "available" ? "/api/update/install" : "/api/update/check"); };
+{ const v = sessionStorage.getItem("vcl-updated"); if(v){ sessionStorage.removeItem("vcl-updated"); toast(`已更新到 ${v}`); } }
+
 function cableUI(){
   gpuUI();
+  updateUI();
   const c = S.cable || {}, t = c.test || {};
   const missing = c.installed === false;
   $("#cable-banner").hidden = !missing;
@@ -1356,7 +1399,7 @@ $("#clear-log").onclick = () => {
 function connect(){
   ws = new WebSocket(`ws://${location.host}/ws`);
   ws.onopen = () => $("#ws-banner").hidden = $("#su-ws").hidden = true;
-  ws.onclose = () => { $("#ws-banner").hidden = $("#su-ws").hidden = false; setTimeout(connect, 1200); };
+  ws.onclose = () => { $("#ws-banner").hidden = upBusy(); $("#su-ws").hidden = false; setTimeout(connect, 1200); };
   ws.onmessage = m => {
     const e = JSON.parse(m.data);
     if(e.type === "state"){

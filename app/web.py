@@ -167,6 +167,19 @@ def create_app(ctrl, hub: EventHub, data_dir: str | Path = "data", host: str | N
     def cable_test():
         return run(ctrl.test_cable)
 
+    # ---------- 更新 ----------
+    @app.post("/api/update/check")
+    def update_check():
+        if ctrl.updater is None:
+            return JSONResponse({"ok": False, "error": "現在沒辦法更新"}, status_code=400)
+        return run(ctrl.updater.check_async)
+
+    @app.post("/api/update/install")
+    def update_install():
+        if ctrl.updater is None:
+            return JSONResponse({"ok": False, "error": "現在沒辦法更新"}, status_code=400)
+        return run(ctrl.updater.install_async)
+
     # ---------- 第一次使用的設定引導 ----------
     @app.post("/api/setup")
     def setup(body: dict = Body(...)):

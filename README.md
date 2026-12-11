@@ -105,6 +105,18 @@ powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -Edition rvc -DryRu
 
 之後只想分享新的聲音，不用重新打包整個程式：介面上「⋯」→「匯出」，把 zip 傳給對方，拖進網頁就好。
 
+## 發布更新（一鍵更新）
+
+已經拿到程式的人不用重新下載整包：程式開著時會到 GitHub Releases 看有沒有新版（剛開的時候、之後每 12 小時），使用者按「更新」就自動下載、換檔、重開。
+
+1. 雙擊 `scripts\dev\打包工具.bat` → 「做更新檔」（或 `runtime\python.exe -X utf8 scripts\dev\make_update.py`）→ `dist\vcl-update-<版本>.zip`（不到 1 MB）。版本是日期，自動寫進 `app\version.json`，記得一起 commit。
+2. 到 GitHub 建 Release：標籤 `v<版本>`，內文寫改了什麼（對方會看到，前 600 字），把 zip 拖上去，**檔名不能改**，不要勾 pre-release（勾了不算最新版）。
+
+- `app\update.py` 檢查、下載、核對（GitHub 給的 SHA256＋`update.json` 裡每個檔案的 SHA256）；`app\apply_update.py` 複製到 `data\update\` 執行：等主程式結束 → 換檔 → 打開新版 → 2 分鐘內開不起來就換回舊的。紀錄在 `logs\update.log`。
+- 有 `.git` 的資料夾（開發機）不會更新。`data`、`voices`、`logs`、`config.yaml` 一律不碰，所以**新設定的預設值要寫在 `app\config.py`**，只改 `config.yaml` 舊使用者拿不到。
+- 換引擎、runtime 這種小檔裝不下的：把 `app\version.json` 的 `base` 加一，舊的會被告知要拿新的完整包。
+- 2026-12-11 以前的舊版沒有更新功能：`make_update.py --with-extras` 做一個給他們手動解壓蓋過去（含 ffmpeg、VC++ 執行元件）。
+
 ## 新增聲音
 
 詳見 [docs/聲音包格式.md](docs/聲音包格式.md)。重點：

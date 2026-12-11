@@ -77,6 +77,7 @@ def _main():
     from app.rvc_client import RVCClient
     from app.sounds import SoundBank
     from app.tts_client import TTSClient
+    from app.update import Updater
     from app.voices import VoiceBank
     from app.web import EventHub, create_app
 
@@ -221,8 +222,22 @@ def _main():
     print("=" * 60 + "\n", flush=True)
 
     server = uvicorn.Server(uvicorn.Config(create_app(ctrl, hub, host=cfg.app.web_host), host=cfg.app.web_host, port=cfg.app.web_port,
-                                           log_level="warning"))
+                                           log_level="warning", timeout_graceful_shutdown=3))
     quitting = threading.Event()
+    updating = threading.Event()
+
+    def restart_for_update():
+        """更新檔下載好了：結束自己，app/apply_update.py 換好檔會再打開。視窗留著，新版開好網頁會自己接上。"""
+        print("[更新] 重新啟動以安裝更新", flush=True)
+        updating.set()
+        server.should_exit = True
+        t = threading.Timer(15, lambda: os._exit(0))    # 怎麼樣都要結束，換檔的在等
+        t.daemon = True
+        t.start()
+
+    # 一定要在 server.run() 之前：換檔程式看 /api/state 的版本判斷新版有沒有開起來
+    ctrl.updater = Updater(on_change=ctrl.push_state, on_restart=restart_for_update, url=url, argv=sys.argv[1:])
+    ctrl.updater.start()
 
     def quit_app():
         print("[視窗] 介面關掉了，結束程式", flush=True)
@@ -242,7 +257,8 @@ def _main():
         watchdog = threading.Timer(10, lambda: (print("[結束] 收尾超過 10 秒，直接結束", flush=True), os._exit(0)))
         watchdog.daemon = True
         watchdog.start()
-        desktop.close_windows()
+        if not updating.is_set():
+            desktop.close_windows()
         ctrl._close_raw()
         capture.stop()
         player.close()

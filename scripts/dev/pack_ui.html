@@ -40,6 +40,8 @@ header h1{font-size:18px;font-weight:700}
 .btn:hover{background:var(--surface-hover)}
 .btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:600}
 .btn.primary:hover{filter:brightness(1.08)}
+.steps{margin:10px 0 0;padding-left:22px;display:grid;gap:4px}
+a.btn{display:inline-flex;align-items:center;text-decoration:none}
 .btn:disabled{opacity:.45;cursor:default;filter:none}
 .link{border:0;background:none;color:var(--accent);cursor:pointer;padding:6px 4px;font-size:13.5px}
 .link:disabled{color:var(--text-3);cursor:default}
@@ -89,6 +91,24 @@ header h1{font-size:18px;font-weight:700}
 <body>
 <main>
   <header><img src="/icon.png" alt=""><h1>變聲裊器 打包</h1></header>
+
+  <section class="card" id="up-card">
+    <h2>發布更新 <span class="note" id="up-ver"></span></h2>
+    <p class="note">只有程式，幾 MB，不含聲音。已經有變聲裊器的人打開程式就會看到「有新版本」</p>
+    <div class="err" id="up-err" hidden><span class="ic">!</span><span id="up-err-text"></span></div>
+    <div id="up-done" hidden>
+      <ol class="steps">
+        <li>按「打開 GitHub」，在網頁上寫這次改了什麼（對方會看到）</li>
+        <li>把資料夾裡的 <b id="up-name"></b> 拖到網頁最下面的框，等它傳完，檔名不要改</li>
+        <li>按綠色的「Publish release」就發布了</li>
+      </ol>
+    </div>
+    <div class="actions"><p class="note"></p>
+      <button class="btn" id="up-folder" hidden>打開資料夾</button>
+      <a class="btn primary" id="up-link" target="_blank" rel="noopener" hidden>打開 GitHub</a>
+      <button class="btn primary" id="up-go">做更新檔</button>
+    </div>
+  </section>
 
   <section class="card" id="pick-card">
     <h2>聲音 <span class="note" id="count"></span><span class="sp"></span>
@@ -192,6 +212,7 @@ function summary(){
 }
 
 function renderDist(){
+  $("#up-ver").textContent = INFO.version ? `現在是 ${INFO.version}` : "";
   $("#dist-card").hidden = !INFO.dist.length;
   $("#dist").innerHTML = INFO.dist.map(f => {
     const t = new Date(f.time * 1000);
@@ -254,6 +275,21 @@ $("#cancel").onclick = async () => { $("#cancel").disabled = true; try { showRun
 $("#reveal").onclick = () => api("/api/reveal", {name: RUN.out.split("\\").pop()});
 $("#open-dist").onclick = () => api("/api/reveal", {});
 $("#again").onclick = () => { $("#run-card").hidden = true; RUN = null; summary(); window.scrollTo({top: 0, behavior: "smooth"}); };
+
+let UP = null;
+$("#up-go").onclick = async () => {
+  const b = $("#up-go"); b.disabled = true; b.textContent = "製作中…"; $("#up-err").hidden = true;
+  try {
+    UP = await api("/api/update", {});
+    $("#up-name").textContent = UP.name;
+    $("#up-link").href = UP.url;
+    $("#up-done").hidden = $("#up-folder").hidden = $("#up-link").hidden = false;
+    b.classList.remove("primary");
+    load();
+  } catch(e){ $("#up-err").hidden = false; $("#up-err-text").textContent = e.message; }
+  b.disabled = false; b.textContent = UP ? "重新做一個" : "做更新檔";
+};
+$("#up-folder").onclick = () => api("/api/reveal", {name: UP.name});
 
 load().then(poll);
 </script>

@@ -22,6 +22,9 @@ from pathlib import Path
 
 import yaml
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import make_update  # noqa: E402 — 同一個資料夾的 make_update.py
+
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 PORT = 8790
@@ -30,7 +33,8 @@ PREFS = ROOT / "data" / "pack_ui.json"
 DIST = ROOT / "dist"
 # 跟 package.ps1 的 -Edition rvc 一樣的內容（預估大小用；排除的 __pycache__ 這些沒扣，實際會小一點）
 BASE_ITEMS = ["變聲裊器.exe", "app", "rvc_bridge", "scripts", "runtime", "config.yaml", "main.py",
-              "requirements.txt", "start.bat", "使用說明.txt", "疑難排解-給AI看.md", "drivers", "engines/rvc", "engines/yt-dlp"]
+              "requirements.txt", "start.bat", "使用說明.txt", "疑難排解-給AI看.md", "drivers", "engines/rvc", "engines/yt-dlp",
+              "engines/ffmpeg"]
 COMPRESSION = ("fast", "store", "small")
 
 
@@ -222,6 +226,7 @@ def info() -> dict:
     return {"voices": list_voices(), "dist": list_dist(), "base": Base.size, "free": free,
             "today": today.name if today.exists() else None,
             "picked": prefs.get("voices"), "compression": prefs.get("compression", "fast"),
+            "version": make_update.read_version(ROOT)["version"],
             "app_running": not _port_free(8765)}
 
 
@@ -289,6 +294,13 @@ class Handler(BaseHTTPRequestHandler):
                                  encoding="utf-8")
                 JOB.start(voices, comp)
                 return self._send(200, JOB.snapshot())
+            if self.path == "/api/update":
+                if JOB.snapshot()["state"] == "running":
+                    raise ValueError("正在打包，等它做完再做更新檔")
+                try:
+                    return self._send(200, make_update.make(ROOT))
+                except (OSError, subprocess.CalledProcessError) as e:
+                    raise ValueError(f"做不出更新檔：{e}") from e
             if self.path == "/api/cancel":
                 JOB.cancel()
                 return self._send(200, JOB.snapshot())

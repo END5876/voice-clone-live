@@ -89,6 +89,7 @@ class Controller:
         self.rewrite_error = ""         # 上次打不開的原因，顯示在開關下面
         self.cable_installed: bool | None = None    # main.py 啟動時查；None = 不知道（測試環境）
         self.cable_test = {"state": "", "text": ""} # 「測試」按鈕：running / ok / fail
+        self.updater = None                         # main.py 設定（app/update.Updater）；None = 測試環境
         self.gpu: dict = {}                         # main.py 啟動時查（app/gpu.check）；空的 = 不知道（測試環境）
         self.cable_probe = None                     # 測試時換成假的；None = audio_io.cable_loopback
         self.setup_done = False                     # 第一次使用的設定引導做完了沒（存在 prefs.json）
@@ -210,6 +211,7 @@ class Controller:
                 "test": dict(self.cable_test),
             },
             "gpu": dict(self.gpu),
+            "update": self.updater.snapshot() if self.updater else {},
             "hotkeys": self.global_hotkeys(),
             "convert": dict(self.convert_state),
             "sounds": self.sounds.summary() if self.sounds else [],
