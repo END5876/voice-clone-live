@@ -173,3 +173,26 @@ def test_linear_resampler_is_continuous_across_blocks():
     assert np.max(np.abs(y[10:] - ref[10:])) < 0.01                                   # 沒有接縫的跳動
     same = LinearResampler(48000, 48000)
     assert same(x[:100]) is x[:100] or np.array_equal(same(x[:100]), x[:100])
+
+
+def test_com_usable_from_any_thread():
+    """網頁請求、快捷鍵的執行緒沒有自己初始化 COM，也要能開 WASAPI 串流（不然「打不開麥克風 … WDM-KS error 0」）。"""
+    import sys
+
+    import pytest
+    if sys.platform != "win32":
+        pytest.skip("只有 Windows")
+    import ctypes
+    import threading
+
+    import app.audio_io  # noqa: F401 — 匯入時就打開
+    out = []
+
+    def check():
+        kind, qualifier = ctypes.c_int(-1), ctypes.c_int(-1)
+        out.append(ctypes.windll.ole32.CoGetApartmentType(ctypes.byref(kind), ctypes.byref(qualifier)))
+
+    t = threading.Thread(target=check)
+    t.start()
+    t.join()
+    assert out == [0]       # 沒打開時是 CO_E_NOTINITIALIZED

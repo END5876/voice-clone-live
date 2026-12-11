@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import queue
 import re
+import sys
 import threading
 from pathlib import Path
 
@@ -11,6 +12,19 @@ import numpy as np
 # Silero VAD v5 在 16 kHz 時一次吃 512 個取樣（32 ms）
 FRAME_SAMPLES = 512
 API_RANK = {"Windows WASAPI": 0, "MME": 1, "Windows DirectSound": 2}
+
+
+def _enable_com() -> bool:
+    """讓行程裡每個執行緒都能用 Windows COM。PortAudio 只初始化載入它的那個執行緒，從別的執行緒（網頁請求、
+    快捷鍵）啟動 WASAPI 串流會失敗，還會附上不相干的舊訊息（「WdmSyncIoctl … Windows WDM-KS error 0」）。"""
+    if sys.platform != "win32":
+        return False
+    import ctypes
+    cookie = ctypes.c_void_p()
+    return ctypes.windll.ole32.CoIncrementMTAUsage(ctypes.byref(cookie)) == 0    # 不釋放，到程式結束為止
+
+
+_enable_com()
 
 
 def _is_vb_cable_playback(name: str) -> bool:
@@ -149,7 +163,6 @@ PA_LOCK = threading.RLock()     # 重新初始化時不能同時查裝置
 def device_signature():
     """目前系統上的收音／播放裝置名稱（winmm，名稱最多 31 字，只拿來比較有沒有變）。不是 Windows 時回 None。"""
     import ctypes
-    import sys
     if sys.platform != "win32":
         return None
     from ctypes import wintypes
