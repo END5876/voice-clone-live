@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>變聲裊器 打包</title>
+<link rel="icon" href="/icon.png">
+<style>
+/* 跟主程式同一套 token：灰階為底，強調色＝可以點的東西與選取中；紅色只給錯誤（搭配「!」） */
+:root{
+  color-scheme:light;
+  --paper:#FFFFFF; --card:#F0F3F7; --surface:#FFFFFF; --surface-hover:#E4E9F0;
+  --line:#C9CED6; --text:#1B1E24; --text-2:#4A515C; --text-3:#757D89;
+  --accent:#1F5FD1; --accent-tint:#DCE7FB; --on-accent:#FFFFFF;
+  --danger:#B3261E; --danger-bg:#FCE8E6;
+  --r-sm:6px; --r-md:10px; --r-lg:14px;
+  --ui:"Segoe UI","Microsoft JhengHei","PingFang TC","Noto Sans TC",system-ui,sans-serif;
+}
+@media (prefers-color-scheme:dark){:root{
+  color-scheme:dark;
+  --paper:#131416; --card:#22252A; --surface:#1A1C20; --surface-hover:#2E3238;
+  --line:#41464E; --text:#E6E8EB; --text-2:#B9BEC6; --text-3:#8A909A;
+  --accent:#A8C7FA; --accent-tint:#203A63; --on-accent:#0B2350;
+  --danger:#F2B8B5; --danger-bg:#3D2624;
+}}
+*{box-sizing:border-box;margin:0}
+body{background:var(--paper);color:var(--text);font:14.5px/1.55 var(--ui);font-variant-numeric:tabular-nums}
+button,input{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+[hidden]{display:none!important}
+main{max-width:720px;margin:0 auto;padding:20px 16px 40px;display:grid;gap:16px}
+header{display:flex;align-items:center;gap:10px}
+header img{width:28px;height:28px;border-radius:8px}
+header h1{font-size:18px;font-weight:700}
+.card{background:var(--card);border-radius:var(--r-lg);padding:16px}
+.card h2{font-size:15px;font-weight:700;display:flex;align-items:center;gap:8px;min-height:32px}
+.card h2 .sp{flex:1}
+.note{color:var(--text-3);font-size:13px}
+.btn{min-height:44px;padding:0 18px;border-radius:var(--r-md);border:1px solid var(--line);background:transparent;color:var(--text-2);cursor:pointer;white-space:nowrap}
+.btn:hover{background:var(--surface-hover)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:600}
+.btn.primary:hover{filter:brightness(1.08)}
+.btn:disabled{opacity:.45;cursor:default;filter:none}
+.link{border:0;background:none;color:var(--accent);cursor:pointer;padding:6px 4px;font-size:13.5px}
+.link:disabled{color:var(--text-3);cursor:default}
+
+/* 聲音清單：一列一個，名字靠左、大小靠右 */
+.list{margin-top:10px;background:var(--surface);border-radius:var(--r-md);overflow:hidden}
+.row{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:12px;padding:10px 14px;min-height:48px;cursor:pointer}
+.row+.row{border-top:1px solid var(--card)}
+.row:hover{background:var(--surface-hover)}
+.row.off{cursor:default;opacity:.55}
+.row.off:hover{background:none}
+.row input{width:18px;height:18px;accent-color:var(--accent);margin:0}
+.row .nm{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .sub{font-size:12.5px;color:var(--text-3)}
+.row .sub:empty{display:none}
+.row .sz{color:var(--text-2);text-align:right}
+.unit{font-size:12px;color:var(--text-3);margin-left:2px}
+
+.seg{display:inline-flex;background:var(--surface);border-radius:var(--r-md);padding:3px;gap:3px;margin-top:10px;flex-wrap:nowrap}
+.seg button{border:0;background:transparent;border-radius:8px;padding:8px 16px;min-height:38px;cursor:pointer;color:var(--text-2)}
+.seg button[aria-pressed=true]{background:var(--accent-tint);color:var(--accent);font-weight:600}
+
+/* 摘要：標籤靠左、數字靠右 */
+.sum{display:grid;grid-template-columns:1fr auto;gap:4px 16px;margin-top:4px}
+.sum dt{color:var(--text-2)}
+.sum dd{text-align:right;font-weight:600}
+.actions{display:flex;gap:10px;align-items:center;margin-top:14px;flex-wrap:wrap}
+.actions .note{flex:1;min-width:200px}
+
+.big{font-size:40px;font-weight:700;line-height:1.1}
+.big small{font-size:16px;color:var(--text-3);font-weight:600;margin-left:4px}
+.bar{height:6px;border-radius:3px;background:var(--surface);overflow:hidden;margin:10px 0 8px}
+.bar i{display:block;height:100%;width:0;background:var(--accent);transition:width .4s}
+.cur{font-size:12.5px;color:var(--text-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:rtl;text-align:left}
+.prog-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+.log{margin-top:10px;background:var(--surface);border-radius:var(--r-md);padding:10px 12px;font:12px/1.5 Consolas,var(--ui);color:var(--text-2);max-height:180px;overflow:auto;white-space:pre-wrap}
+.log:empty{display:none}
+.err{display:flex;gap:8px;align-items:flex-start;background:var(--danger-bg);color:var(--danger);border-radius:var(--r-md);padding:10px 12px;margin-top:10px}
+.ic{flex:none;display:inline-grid;place-items:center;width:18px;height:18px;border-radius:50%;background:var(--danger);color:var(--paper);font:700 12px/1 var(--ui);margin-top:2px}
+
+.files .row{grid-template-columns:1fr auto auto;cursor:default}
+.files .row:hover{background:none}
+@media (pointer:coarse){.link{min-height:44px}}
+@media (prefers-reduced-motion:reduce){.bar i{transition:none}}
+</style>
+</head>
+<body>
+<main>
+  <header><img src="/icon.png" alt=""><h1>變聲裊器 打包</h1></header>
+
+  <section class="card" id="pick-card">
+    <h2>聲音 <span class="note" id="count"></span><span class="sp"></span>
+      <button class="link" id="all">全選</button><button class="link" id="none">全不選</button></h2>
+    <div class="list" id="voices"></div>
+    <p class="note" style="margin-top:8px">對方拿到的音高是 voice.yaml 的值，你介面上調的不會跟著進去</p>
+  </section>
+
+  <section class="card" id="opt-card">
+    <h2>壓縮</h2>
+    <div class="seg" id="comp" role="group" aria-label="壓縮">
+      <button data-v="fast" aria-pressed="true">快</button><button data-v="store" aria-pressed="false">不壓縮</button><button data-v="small" aria-pressed="false">壓小</button>
+    </div>
+    <p class="note" id="comp-note" style="margin-top:6px"></p>
+    <dl class="sum" style="margin-top:12px">
+      <dt>預估大小（壓縮前）</dt><dd id="est">計算中…</dd>
+      <dt>硬碟剩餘空間</dt><dd id="free"></dd>
+    </dl>
+    <div class="err" id="warn" hidden><span class="ic">!</span><span id="warn-text"></span></div>
+    <div class="actions">
+      <p class="note" id="hint">打包時硬碟會很忙，電腦可能變慢</p>
+      <button class="btn primary" id="go">開始打包</button>
+    </div>
+  </section>
+
+  <section class="card" id="run-card" hidden>
+    <div class="prog-head">
+      <div class="big" id="pct">0<small>%</small></div>
+      <div class="note" id="elapsed"></div>
+    </div>
+    <div class="bar"><i id="bar"></i></div>
+    <div class="cur" id="cur"></div>
+    <div class="err" id="run-err" hidden><span class="ic">!</span><span id="run-err-text"></span></div>
+    <div class="actions">
+      <p class="note" id="run-note"></p>
+      <button class="btn" id="cancel">取消</button>
+      <button class="btn primary" id="reveal" hidden>打開資料夾</button>
+      <button class="btn" id="again" hidden>再打包一次</button>
+    </div>
+    <div class="log" id="log"></div>
+  </section>
+
+  <section class="card" id="dist-card" hidden>
+    <h2>打包好的<span class="sp"></span><button class="link" id="open-dist">打開資料夾</button></h2>
+    <div class="list files" id="dist"></div>
+  </section>
+</main>
+<script>
+const $ = s => document.querySelector(s);
+let INFO = null, PICK = new Set(), COMP = "fast", RUN = null, timer = null;
+const COMP_NOTE = {fast: "平常用這個",store: "最快，檔案比較大", small: "檔案小一點，但要久很多"};
+
+function gb(n){ return n == null ? "…" : (n / 1073741824).toFixed(1); }
+function sizeHTML(n){ return n >= 1073741824 ? `${gb(n)}<span class="unit">GB</span>` : `${Math.max(1, Math.round(n / 1048576))}<span class="unit">MB</span>`; }
+function esc(s){ return String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+function signed(n){ return n > 0 ? `+${n}` : `${n}`; }
+function dur(s){ s = Math.round(s); return s < 60 ? `${s} 秒` : `${Math.floor(s / 60)} 分 ${s % 60} 秒`; }
+
+async function api(path, body){
+  const r = await fetch(path, body === undefined ? {} : {method: "POST", headers: {"Content-Type": "application/json", "X-Pack": "1"}, body: JSON.stringify(body)});
+  const j = await r.json();
+  if(!r.ok) throw new Error(j.error || "出錯了");
+  return j;
+}
+
+async function load(){
+  INFO = await api("/api/info");
+  const ok = INFO.voices.filter(v => v.rvc).map(v => v.key);
+  if(!PICK.size) PICK = new Set((INFO.picked || ok).filter(k => ok.includes(k)));
+  if(!RUN) COMP = INFO.compression || "fast";
+  render();
+  if(INFO.base == null) setTimeout(load, 1500);    // 大小還在背景算
+}
+
+function render(){
+  $("#voices").innerHTML = INFO.voices.map(v => {
+    const sub = !v.rvc ? "只有語音克隆，不能放進去"
+      : v.my_pitch != null && v.my_pitch !== v.pitch ? `對方音高 ${signed(v.pitch)}，你用 ${signed(v.my_pitch)}` : "";
+    return `<label class="row${v.rvc ? "" : " off"}">
+      <input type="checkbox" value="${esc(v.key)}" ${PICK.has(v.key) ? "checked" : ""} ${v.rvc ? "" : "disabled"}>
+      <span><div class="nm">${esc(v.name)}</div><div class="sub">${esc(sub)}</div></span>
+      <span class="sz">${v.rvc ? sizeHTML(v.size) : ""}</span></label>`;
+  }).join("");
+  summary();
+  renderDist();
+}
+
+function summary(){
+  const picked = INFO.voices.filter(v => PICK.has(v.key));
+  $("#count").textContent = `已選 ${picked.length} 個`;
+  document.querySelectorAll("#comp button").forEach(b => b.setAttribute("aria-pressed", b.dataset.v === COMP));
+  $("#comp-note").textContent = COMP_NOTE[COMP];
+  const est = INFO.base == null ? null : INFO.base + picked.reduce((a, v) => a + v.size, 0);
+  $("#est").innerHTML = est == null ? "計算中…" : `${gb(est)}<span class="unit">GB</span>`;
+  $("#free").innerHTML = `${gb(INFO.free)}<span class="unit">GB</span>`;
+  const warn = est != null && INFO.free < est * 1.05 ? "硬碟空間可能不夠，先清出一些空間" : "";
+  $("#warn").hidden = !warn;
+  $("#warn-text").textContent = warn;
+  $("#hint").textContent = INFO.today ? `會取代今天打包的 ${INFO.today}` : "打包時硬碟會很忙，電腦可能變慢";
+  $("#go").disabled = !picked.length || (RUN && RUN.state === "running");
+}
+
+function renderDist(){
+  $("#dist-card").hidden = !INFO.dist.length;
+  $("#dist").innerHTML = INFO.dist.map(f => {
+    const t = new Date(f.time * 1000);
+    const when = `${t.getMonth() + 1}/${t.getDate()} ${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`;
+    return `<div class="row"><span class="nm" style="font-weight:500">${esc(f.name)}</span>
+      <span class="note">${when}</span><span class="sz">${sizeHTML(f.size)}</span></div>`;
+  }).join("");
+}
+
+function showRun(s){
+  RUN = s;
+  const running = s.state === "running";
+  $("#run-card").hidden = s.state === "idle";
+  $("#pick-card").inert = $("#opt-card").inert = running;
+  $("#pick-card").style.opacity = $("#opt-card").style.opacity = running ? .6 : "";
+  $("#pct").innerHTML = `${s.percent}<small>%</small>`;
+  $("#bar").style.width = s.percent + "%";
+  $("#elapsed").textContent = s.elapsed ? dur(s.elapsed) : "";
+  $("#cur").textContent = running ? s.current : "";
+  $("#cur").hidden = !running;
+  $("#run-note").textContent = {
+    running: s.current ? `${s.voices.length} 個聲音` : "準備中（重新建置變聲裊器.exe）…",
+    done: `完成：${s.out.split("\\").pop()}，${gb(s.size)} GB`,
+    cancelled: "已取消，做到一半的檔案刪掉了",
+    error: "", idle: "",
+  }[s.state];
+  $("#run-err").hidden = s.state !== "error";
+  $("#run-err-text").textContent = s.error;
+  $("#cancel").hidden = !running;
+  $("#reveal").hidden = s.state !== "done";
+  $("#again").hidden = running || s.state === "idle";
+  $("#log").textContent = s.state === "error" ? s.log.join("\n") : "";
+  if(INFO) summary();
+  clearTimeout(timer);
+  if(running) timer = setTimeout(poll, 1000);
+}
+
+async function poll(){
+  const prev = RUN && RUN.state;
+  const s = await api("/api/status").catch(() => null);
+  if(!s){ timer = setTimeout(poll, 2000); return; }
+  showRun(s);
+  if(prev === "running" && s.state !== "running") load();   // 更新「打包好的」清單
+}
+
+$("#voices").addEventListener("change", e => {
+  const c = e.target.closest("input"); if(!c) return;
+  c.checked ? PICK.add(c.value) : PICK.delete(c.value);
+  summary();
+});
+$("#all").onclick = () => { PICK = new Set(INFO.voices.filter(v => v.rvc).map(v => v.key)); render(); };
+$("#none").onclick = () => { PICK.clear(); render(); };
+$("#comp").onclick = e => { const b = e.target.closest("button"); if(b){ COMP = b.dataset.v; summary(); } };
+$("#go").onclick = async () => {
+  const keys = INFO.voices.filter(v => PICK.has(v.key)).map(v => v.key);
+  try { showRun(await api("/api/start", {voices: keys, compression: COMP})); window.scrollTo({top: document.body.scrollHeight, behavior: "smooth"}); }
+  catch(e){ $("#warn").hidden = false; $("#warn-text").textContent = e.message; }
+};
+$("#cancel").onclick = async () => { $("#cancel").disabled = true; try { showRun(await api("/api/cancel", {})); load(); } finally { $("#cancel").disabled = false; } };
+$("#reveal").onclick = () => api("/api/reveal", {name: RUN.out.split("\\").pop()});
+$("#open-dist").onclick = () => api("/api/reveal", {});
+$("#again").onclick = () => { $("#run-card").hidden = true; RUN = null; summary(); window.scrollTo({top: 0, behavior: "smooth"}); };
+
+load().then(poll);
+</script>
+</body>
+</html>

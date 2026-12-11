@@ -1,0 +1,90 @@
+# voice-clone-live 設定檔
+# 裝置名稱可以用 `python scripts/list_devices.py` 查詢，填名稱的一部分即可（不分大小寫）
+# 大部分參數也可以在網頁介面上即時調整
+
+app:
+  default_mode: rvc                        # clone = 語音克隆（Whisper→GPT-SoVITS）, rvc = 即時變聲
+  web_host: 127.0.0.1
+  web_port: 8765
+  open_browser: true
+
+audio:
+  input_device: null                       # null = 系統預設麥克風；例如 "USB Audio"
+  output_device: auto                      # auto = 自動找 VB-Cable（一般版或 A/B 版）；也可以填裝置名稱的一部分
+  monitor_device: null                     # 想自己同時聽就填耳機名稱，例如 "Headphones"
+  monitor_volume: 0.6
+  sample_rate: 16000                       # 收音取樣率（Whisper 需要 16 kHz）
+
+segmenter:
+  mode: ptt                                # ptt | vad
+  ptt_key: "caps lock"
+  vad_threshold: 0.5                       # Silero 語音機率門檻
+  vad_silence_ms: 400                      # 靜音多久算講完
+  min_utterance_s: 0.4                     # 太短的丟掉
+  max_utterance_s: 15                      # 太長強制切斷
+
+stt:
+  model: large-v3-turbo
+  device: cuda
+  compute_type: float16                    # 顯存不夠改 int8_float16
+  language: zh
+  beam_size: 1
+  initial_prompt: "以下是繁體中文的 Discord 聊天。"
+  no_speech_prob_max: 0.6
+  avg_logprob_min: -1.0
+  # 幻覺防線：先用 VAD 確認有人聲才辨識；常見的字幕雜訊（「優優獨播劇場」「請不吝點贊」「謝謝觀看」…）程式內建會刪掉
+  vad_filter: true
+  speech_threshold: 0.5                    # 調高 = 更嚴格（小聲講話可能被當成沒講）
+  min_speech_s: 0.3
+  # 額外的黑名單：句子裡出現這些字就整句略過。不要放太短的詞（例如「字幕」），正常講話也會被吃掉
+  hallucination_blacklist: []
+
+rewrite:
+  enabled: false
+  base_url: http://127.0.0.1:11434/v1      # Ollama 的 OpenAI 相容端點
+  model: qwen2.5:7b-instruct
+  timeout_s: 1.5
+  max_tokens: 120
+
+tts:
+  base_url: http://127.0.0.1:9880
+  text_lang: zh                            # 說的語言（介面上可以改）：zh 中文、en、ja、ko、yue 粵語、auto 自動偵測
+  to_simplified: true                      # 送 TTS 前轉簡體
+  streaming_mode: 3                        # 0 = 不串流, 2 = 中等品質, 3 = 最快
+  min_chunk_length: 16
+  overlap_length: 2
+  text_split_method: cut5
+  speed_factor: 1.0
+  top_k: 15
+  temperature: 1.0
+  # 有些聲音有微調權重、有些沒有時，切回沒有權重的聲音要換回底模。
+  # 填 GPT-SoVITS 底模的路徑（相對於 GPT-SoVITS 資料夾或絕對路徑）；都沒微調就留 null
+  base_gpt_weights: null
+  base_sovits_weights: null
+
+voices:
+  dir: voices
+  default: null        # 啟動時選哪個聲音（資料夾名稱）；null = 名單上第一個
+
+rvc:
+  host: 127.0.0.1
+  port: 9890
+  block_time: 0.25                         # 越小延遲越低，但顯卡要跟得上（看介面上的推論時間）
+  crossfade_time: 0.05
+  extra_time: 2.5                          # 給模型看的前文長度，越長越穩但越吃顯卡
+  f0method: rmvpe                          # rmvpe | fcpe | pm
+  threshold: -60                           # 靜音門檻 dB，-60 = 關閉
+  rms_mix_rate: 0.0                        # 0 = 音量跟隨你的起伏，1 = 用模型的音量
+  # 預設音高、索引比例寫在各聲音的 voice.yaml 的 rvc: 區段
+
+hotkeys:
+  cancel: esc
+  toggle_rewrite: f12
+  next_voice: f9                           # 依序切換 voices/ 下所有聲音
+  toggle_mode: f10                         # 語音克隆 ↔ 即時變聲
+  toggle_raw: ctrl+f12                     # 原始聲音（不變聲，麥克風原音送到 Discord）開關
+  # 每個聲音自己的切換鍵寫在 voices/<名字>/voice.yaml 的 hotkey
+
+pipeline:
+  max_pending: 3                           # 排隊超過就丟最舊的一句
+  log_dir: logs
