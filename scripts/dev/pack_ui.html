@@ -112,7 +112,11 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none}
 
   <section class="card" id="opt-card">
     <h2>本體包</h2>
-    <p class="note">給第一次用的人，不含聲音，聲音另外給聲音包。之後改版按「更新」就好，通常不用重新打包</p>
+    <p class="note">給第一次用的人。之後改版按「更新」就好，通常不用重新打包</p>
+    <div class="seg" id="kind" role="group" aria-label="要不要放聲音">
+      <button data-v="base" aria-pressed="true">只有本體</button><button data-v="full" aria-pressed="false">本體＋聲音</button>
+    </div>
+    <p class="note" style="margin-top:6px"><span id="kind-note"></span> <button class="link" id="kind-pick" hidden>選聲音</button></p>
     <div class="seg" id="comp" role="group" aria-label="壓縮">
       <button data-v="fast" aria-pressed="true">快</button><button data-v="store" aria-pressed="false">不壓縮</button><button data-v="small" aria-pressed="false">壓小</button>
     </div>
@@ -166,7 +170,7 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none}
 <script>
 const $ = s => document.querySelector(s);
 let VJ = {state: "idle"};
-let INFO = null, PICK = new Set(), COMP = "fast", RUN = null, timer = null;
+let INFO = null, PICK = new Set(), COMP = "fast", KIND = "base", RUN = null, timer = null;
 const COMP_NOTE = {fast: "平常用這個",store: "最快，檔案比較大", small: "檔案小一點，但要久很多"};
 
 function gb(n){ return n == null ? "…" : (n / 1073741824).toFixed(1); }
@@ -209,8 +213,13 @@ function summary(){
   $("#count").textContent = `已選 ${picked.length} 個`;
   document.querySelectorAll("#comp button").forEach(b => b.setAttribute("aria-pressed", b.dataset.v === COMP));
   $("#comp-note").textContent = COMP_NOTE[COMP];
-  const est = INFO.base;
   const vsize = picked.reduce((a, v) => a + v.size, 0);
+  const full = KIND === "full";
+  const est = INFO.base == null ? null : INFO.base + (full ? vsize : 0);
+  document.querySelectorAll("#kind button").forEach(b => b.setAttribute("aria-pressed", b.dataset.v === KIND));
+  $("#kind-note").textContent = !full ? "聲音另外給聲音包"
+    : picked.length ? `會放進 ${picked.length} 個聲音：${picked.map(v => v.name).join("、")}` : "還沒選聲音";
+  $("#kind-pick").hidden = !full;
   $("#v-go").disabled = !picked.length || VJ.state === "running" || (RUN && RUN.state === "running");
   if(VJ.state === "idle") $("#v-note").textContent = picked.length ? `最多 ${vsize >= 1073741824 ? gb(vsize) + " GB" : Math.round(vsize / 1048576) + " MB"}` : "";
   $("#v-folder").hidden = !INFO.voice_dir;
@@ -219,8 +228,10 @@ function summary(){
   const warn = est != null && INFO.free < est * 1.05 ? "硬碟空間可能不夠，先清出一些空間" : "";
   $("#warn").hidden = !warn;
   $("#warn-text").textContent = warn;
-  $("#hint").textContent = INFO.today ? `會取代今天打包的 ${INFO.today}` : "打包時硬碟會很忙，電腦可能變慢";
-  $("#go").disabled = VJ.state === "running" || (RUN && RUN.state === "running");
+  const now = new Date(), ymd = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}`;
+  const outName = `變聲裊器-${full ? "含聲音" : "本體"}-${ymd}.rar`;   // 跟 package.ps1 取的名字一樣
+  $("#hint").textContent = INFO.dist.some(f => f.name === outName) ? `會取代今天打包的 ${outName}` : "打包時硬碟會很忙，電腦可能變慢";
+  $("#go").disabled = (full && !picked.length) || VJ.state === "running" || (RUN && RUN.state === "running");
 }
 
 function renderDist(){
@@ -293,8 +304,11 @@ $("#voices").addEventListener("change", e => {
 $("#all").onclick = () => { PICK = new Set(INFO.voices.filter(v => v.rvc).map(v => v.key)); render(); };
 $("#none").onclick = () => { PICK.clear(); render(); };
 $("#comp").onclick = e => { const b = e.target.closest("button"); if(b){ COMP = b.dataset.v; summary(); } };
+$("#kind").onclick = e => { const b = e.target.closest("button"); if(b){ KIND = b.dataset.v; summary(); } };
+$("#kind-pick").onclick = () => $("#pick-card").scrollIntoView({behavior: "smooth", block: "start"});
 $("#go").onclick = async () => {
-  try { showRun(await api("/api/start", {voices: [], compression: COMP})); $("#run-card").scrollIntoView({behavior: "smooth", block: "nearest"}); }
+  const voices = KIND === "full" ? INFO.voices.filter(v => PICK.has(v.key)).map(v => v.key) : [];
+  try { showRun(await api("/api/start", {voices, compression: COMP})); $("#run-card").scrollIntoView({behavior: "smooth", block: "nearest"}); }
   catch(e){ $("#warn").hidden = false; $("#warn-text").textContent = e.message; }
 };
 $("#v-go").onclick = async () => {

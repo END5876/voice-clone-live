@@ -1,4 +1,4 @@
-"""打包工具（網頁）：發布更新（make_update.py）、本體包（package.ps1 -Edition rvc -NoVoices）、聲音包（一個聲音一個 zip）。
+"""打包工具（網頁）：發布更新（make_update.py）、本體包（package.ps1 -Edition rvc，不含聲音或含選的聲音）、聲音包（一個聲音一個 zip）。
 
     scripts\\dev\\打包工具.bat          （或 runtime\\python.exe -X utf8 scripts\\dev\\pack_ui.py）
 
@@ -302,10 +302,8 @@ VOICES = VoiceJob()
 
 def info() -> dict:
     prefs = read_json(PREFS, {})
-    today = DIST / f"變聲裊器-本體-{time.strftime('%Y%m%d')}.rar"
     free = shutil.disk_usage(ROOT).free
     return {"voices": list_voices(), "dist": list_dist(), "base": Base.size, "free": free,
-            "today": today.name if today.exists() else None,
             "picked": prefs.get("voices"), "compression": prefs.get("compression", "fast"),
             "version": make_update.read_version(ROOT)["version"],
             "voice_dir": VOICE_DIR.is_dir(),
@@ -372,7 +370,7 @@ class Handler(BaseHTTPRequestHandler):
                 if comp not in COMPRESSION:
                     raise ValueError("壓縮方式不對")
                 PREFS.parent.mkdir(exist_ok=True)
-                PREFS.write_text(json.dumps({**read_json(PREFS, {}), "compression": comp}, ensure_ascii=False, indent=2),
+                PREFS.write_text(json.dumps({**read_json(PREFS, {}), "compression": comp, **({"voices": voices} if voices else {})}, ensure_ascii=False, indent=2),
                                  encoding="utf-8")
                 JOB.start(voices, comp)
                 return self._send(200, JOB.snapshot())

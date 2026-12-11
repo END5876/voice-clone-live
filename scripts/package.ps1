@@ -118,9 +118,11 @@ if ($DryRun) {
 $rar = @("$env:ProgramFiles\WinRAR\Rar.exe", "${env:ProgramFiles(x86)}\WinRAR\Rar.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $rar) { throw "找不到 WinRAR（C:\Program Files\WinRAR\Rar.exe）。先安裝 WinRAR" }
 
-$suffix = if ($rvcOnly) { "-rvc" } else { "" }
-if (-not $Out -and $rvcOnly -and $NoVoices) { $Out = Join-Path $root ("dist\變聲裊器-本體-" + (Get-Date -Format "yyyyMMdd") + ".rar") }
-if (-not $Out) { $Out = Join-Path $root ("dist\$name$suffix-" + (Get-Date -Format "yyyyMMdd") + ".rar") }
+if (-not $Out -and $rvcOnly) {
+    $kind = if ($NoVoices) { "本體" } else { "含聲音" }
+    $Out = Join-Path $root ("dist\變聲裊器-$kind-" + (Get-Date -Format "yyyyMMdd") + ".rar")
+}
+if (-not $Out) { $Out = Join-Path $root ("dist\$name-" + (Get-Date -Format "yyyyMMdd") + ".rar") }
 New-Item -ItemType Directory -Force (Split-Path -Parent $Out) | Out-Null
 if (Test-Path $Out) { Remove-Item $Out }
 
