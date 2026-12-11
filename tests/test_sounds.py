@@ -64,7 +64,7 @@ def test_soundbank_survives_broken_index(tmp_path):
 def _sink():
     from app.player import _Sink
     s = _Sink.__new__(_Sink)
-    s._buf, s._lock, s.volume = collections.deque(), threading.Lock(), 1.0
+    s._buf, s._lock, s.volume, s.sr = collections.deque(), threading.Lock(), 1.0, 48000
     return s
 
 
@@ -101,6 +101,41 @@ def test_trim_does_not_cut_fx():
     assert s.fx_pending == 48000 * 3
     s.clear()                                    # 切換模式清掉講話的聲音，音效照播
     assert s.fx_pending == 48000 * 3
+
+
+def test_volume_applies_immediately():
+    """正在播的音效、已經在緩衝裡的講話聲，調音量馬上生效，而且是滑順地過去。"""
+    s = _sink()
+    out = np.zeros((100, 1), np.float32)
+    s.play_fx(np.full(400, 0.2, np.float32))
+    s.push(np.full(400, 0.1, np.float32))
+    s._callback(out, 100, None, None)
+    assert np.allclose(out, 0.3)
+    s.volume = 2.0
+    s._callback(out, 100, None, None)
+    assert abs(out[0, 0] - 0.3) < 1e-4 and abs(out[-1, 0] - 0.6) < 1e-4
+    assert np.abs(np.diff(out[:, 0])).max() < 0.01, "不能突然跳，會喀一聲"
+    s._callback(out, 100, None, None)
+    assert np.allclose(out, 0.6)
+    s.volume = 0.0
+    s._callback(out, 100, None, None)
+    assert abs(out[-1, 0]) < 1e-6
+
+
+def test_sink_seek_fx():
+    s = _sink()
+    s.sr = 10
+    assert s.seek_fx(1) is False, "沒有在播"
+    s.play_fx(np.arange(20, dtype=np.float32) / 100, 1.0)
+    out = np.zeros((2, 1), np.float32)
+    s._callback(out, 2, None, None)
+    assert np.allclose(out[:, 0], [0.10, 0.11]) and s.fx_pos == 1.2
+    assert s.seek_fx(0.5)
+    s._callback(out, 2, None, None)
+    assert np.allclose(out[:, 0], [0.05, 0.06])
+    assert s.seek_fx(99)                         # 超過結尾：就播完
+    s._callback(out, 2, None, None)
+    assert np.allclose(out, 0) and s.fx_pending == 0 and s.fx_pos == 0
 
 
 def test_null_sink_has_fx():
@@ -150,6 +185,20 @@ def test_soundboard_api(tmp_path):
     client.post(f"/api/sounds/{a['id']}/play")
     client.post("/api/cancel")
     assert ctrl.fx_playing is None and player.fx is None
+
+    # 時間軸：沒在播就從那裡開始；正在播就跳過去（不會像按按鈕那樣停掉）；別的音效就換過去
+    seek = lambda sid, pos: client.post(f"/api/sounds/{sid}/seek", json={"pos": pos})  # noqa: E731
+    assert seek(a["id"], 0.2).json()["ok"] and player.fx_pos == 0.2 and ctrl.fx_playing == a["id"]
+    old = player.fx
+    assert seek(a["id"], 0.3).json()["ok"] and player.fx is old
+    st = client.get("/api/state").json()
+    assert st["fx_playing"] == a["id"] and st["fx_pos"] == 0.3
+    assert seek(b["id"], 0.1).json()["ok"] and player.fx is not old and ctrl.fx_playing == b["id"]
+    for bad in (None, -1, "abc", "nan"):
+        assert seek(a["id"], bad).status_code == 400
+    assert seek("nope", 0).status_code == 404
+    client.post("/api/sounds/stop")
+    assert ctrl.fx_playing is None and client.get("/api/state").json()["fx_pos"] == 0
 
     assert client.post(f"/api/sounds/{a['id']}/rename", json={"name": "大笑"}).json()["ok"]
     assert client.post(f"/api/sounds/{a['id']}/rename", json={"name": " "}).status_code == 400

@@ -216,6 +216,7 @@ class Controller:
             "convert": dict(self.convert_state),
             "sounds": self.sounds.summary() if self.sounds else [],
             "fx_playing": self.fx_playing,
+            "fx_pos": round(self.player.fx_pos, 2) if self.fx_playing else 0,   # 播到第幾秒（前端自己往下數）
             "takes": self.takes.summary() if self.takes else [],
             "takes_pending": self.takes_pending,
             "logs": list(self.logs)[-60:],
@@ -1012,8 +1013,21 @@ class Controller:
         if self.fx_playing == sid:
             self.stop_sound()
             return
+        self._start_sound(sid, 0.0)
+
+    def seek_sound(self, sid: str, pos: float):
+        """時間軸：從第 pos 秒開始播；正在播同一個就直接跳過去。"""
+        if self.sounds is None:
+            raise ValueError("音效板沒有啟用")
+        self.sounds.get(sid)
+        if self.fx_playing == sid and self.player.seek_fx(pos):
+            self.push_state()
+        else:
+            self._start_sound(sid, pos)
+
+    def _start_sound(self, sid: str, pos: float):
         sr, pcm = self.sounds.load(sid)
-        self.player.play_fx(sr, pcm)
+        self.player.play_fx(sr, pcm, pos)
         self._fx_token += 1
         self.fx_playing = sid
         self.push_state()

@@ -64,6 +64,7 @@ class _Sink:
 
     _fx = None      # 音效板正在播的音效（一次一個，新的取代舊的）
     _fx_pos = 0
+    _gain = None    # callback 上一塊用的音量；None = 還沒播過
 
     def __init__(self, device, volume: float = 1.0):
         import sounddevice as sd
@@ -85,18 +86,29 @@ class _Sink:
         self._stream.start()
 
     def push(self, pcm: np.ndarray):
-        pcm = soft_limit(pcm * self.volume if self.volume != 1.0 else pcm)
-        with self._lock:
+        with self._lock:            # 音量在 callback 才套，調了馬上聽得到（不用等緩衝播完）
             self._buf.append(pcm)
 
     def clear(self):
         with self._lock:
             self._buf.clear()
 
-    def play_fx(self, pcm: np.ndarray):
-        pcm = soft_limit(pcm * self.volume if self.volume != 1.0 else pcm)
+    def play_fx(self, pcm: np.ndarray, pos: float = 0.0):
         with self._lock:
-            self._fx, self._fx_pos = pcm, 0
+            self._fx, self._fx_pos = pcm, min(max(0, int(pos * self.sr)), len(pcm))
+
+    def seek_fx(self, pos: float) -> bool:
+        """正在播的音效跳到第 pos 秒。沒有在播就回 False。"""
+        with self._lock:
+            if self._fx is None:
+                return False
+            self._fx_pos = min(max(0, int(pos * self.sr)), len(self._fx))
+            return True
+
+    @property
+    def fx_pos(self) -> float:
+        with self._lock:
+            return 0.0 if self._fx is None else self._fx_pos / self.sr
 
     def stop_fx(self):
         with self._lock:
@@ -145,8 +157,13 @@ class _Sink:
                 self._fx_pos += n
                 if self._fx_pos >= len(fx):
                     self._fx = None
-        if fx is not None:
-            out = soft_limit(out)       # 講話＋音效疊起來可能超過，平滑壓下來
+        vol = self.volume
+        if self._gain is not None and self._gain != vol:
+            out *= np.linspace(self._gain, vol, frames, dtype=np.float32)   # 音量滑順地過去，才不會喀一聲
+        elif vol != 1.0:
+            out *= vol
+        self._gain = vol
+        out = soft_limit(out)       # 調大音量、講話＋音效疊起來可能超過，平滑壓下來
         np.clip(out, -1.0, 1.0, out=out)
         outdata[:] = out[:, None]  # 單聲道複製到所有聲道
 
@@ -168,8 +185,13 @@ class _NullSink:
     def __init__(self, volume: float = 1.0):
         self.volume = volume
 
-    def play_fx(self, pcm):
+    fx_pos = 0.0
+
+    def play_fx(self, pcm, pos: float = 0.0):
         pass
+
+    def seek_fx(self, pos: float) -> bool:
+        return False
 
     def stop_fx(self):
         pass
@@ -321,10 +343,19 @@ class Player:
         for s in self.sinks:
             s.clear()
 
-    def play_fx(self, sr: int, pcm: np.ndarray):
-        """音效板：混進輸出一起播（不影響講話的聲音）。"""
-        for s in self.sinks:
-            s.play_fx(resample(pcm, sr, s.sr))
+    def play_fx(self, sr: int, pcm: np.ndarray, pos: float = 0.0):
+        """音效板：混進輸出一起播（不影響講話的聲音），從第 pos 秒開始。"""
+        ready = [(s, resample(pcm, sr, s.sr)) for s in self.sinks]   # 先都準備好再一起開始，輸出和側音才同步
+        for s, x in ready:
+            s.play_fx(x, pos)
+
+    def seek_fx(self, pos: float) -> bool:
+        """正在播的音效跳到第 pos 秒；已經播完就回 False。"""
+        return [s.seek_fx(pos) for s in self.sinks][0]
+
+    @property
+    def fx_pos(self) -> float:
+        return self.main.fx_pos
 
     def stop_fx(self):
         for s in self.sinks:

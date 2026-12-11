@@ -4,7 +4,7 @@
 
 用 DevTools 協定（9333）操作；截圖存在 data\\ui-check\\。2026-12-04 22/22 通過。
 """
-import base64, json, subprocess, sys, tempfile, time, urllib.request
+import atexit, base64, json, shutil, subprocess, sys, tempfile, time, urllib.request
 from pathlib import Path
 from websockets.sync.client import connect
 
@@ -14,7 +14,30 @@ OUT.mkdir(parents=True, exist_ok=True)
 EDGE = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
 prof = tempfile.mkdtemp(prefix="edge-")
 edge = subprocess.Popen([EDGE, "--headless=new", "--remote-debugging-port=9333", f"--user-data-dir={prof}",
-                         "--window-size=1280,900", "--no-first-run", "about:blank"])
+                         "--window-size=1280,900", "--no-first-run",
+                         # 沒有這個，Edge 會自己換成另一個行程，下面關到的就只是空殼，真正的 Edge 一直留著
+                         "--edge-skip-compat-layer-relaunch", "about:blank"])
+
+
+def close_edge():
+    """中途出錯也會執行；關完確認真的沒有留下來的 Edge。程式結束時不能開新執行緒，所以不要用 capture_output。"""
+    subprocess.run(["taskkill", "/F", "/T", "/PID", str(edge.pid)],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    find = ("@(Get-CimInstance Win32_Process -Filter \"Name='msedge.exe'\" | "
+            f"Where-Object {{ $_.CommandLine -like '*{Path(prof).name}*' }}).Count")
+    left = ""
+    for _ in range(5):
+        left = subprocess.run(["powershell", "-NoProfile", "-Command", find],
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout.strip()
+        if left == "0":
+            break
+        time.sleep(0.5)
+    if left != "0":
+        print(f"[注意] 還有 {left or '不明數量的'} 個測試用的 Edge 沒關掉（{prof}）", flush=True)
+    shutil.rmtree(prof, ignore_errors=True)
+
+
+atexit.register(close_edge)
 for _ in range(50):
     try:
         tabs = json.loads(urllib.request.urlopen("http://127.0.0.1:9333/json").read()); break
@@ -121,5 +144,5 @@ cdp("Emulation.setDeviceMetricsOverride", width=390, height=844, deviceScaleFact
 check("手機寬度沒有橫向溢出", js("document.documentElement.scrollWidth <= innerWidth"))
 shot("ui_rvc_mobile.png")
 
-ws.close(); edge.kill()
+ws.close()
 print(f"\n{sum(ok for _, ok in results)}/{len(results)} 通過")

@@ -49,6 +49,35 @@ class SilentPlayer:
         if self.monitor:
             self.monitor.name = d
 
+    # 音效板：不出聲，只照時間走，讓時間軸看得到進度
+    _fx_t0 = _fx_len = 0.0
+
+    def play_fx(self, sr, pcm, pos=0.0):
+        self._fx_t0, self._fx_len = time.time() - pos, len(pcm) / sr
+
+    def seek_fx(self, pos):
+        on = self.fx_playing
+        if on:
+            self._fx_t0 = time.time() - pos
+        return on
+
+    def stop_fx(self):
+        self._fx_len = 0.0
+
+    @property
+    def fx_pos(self):
+        return time.time() - self._fx_t0
+
+    @property
+    def fx_playing(self):
+        return self.fx_pos < self._fx_len
+
+    def set_main_volume(self, v):
+        self.main_volume = v
+
+    def set_monitor_volume(self, v):
+        self.monitor_volume = v
+
     def __getattr__(self, name):          # push / clear / trim / play_fx…
         return lambda *a, **k: None
 

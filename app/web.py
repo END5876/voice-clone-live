@@ -283,6 +283,17 @@ def create_app(ctrl, hub: EventHub, data_dir: str | Path = "data", host: str | N
     def sound_play(sid: str):
         return sound_call(ctrl.play_sound, sid)
 
+    @app.post("/api/sounds/{sid}/seek")
+    def sound_seek(sid: str, body: dict = Body(...)):
+        """時間軸：{pos} 從第幾秒開始播。"""
+        try:
+            pos = float(body.get("pos"))
+        except (TypeError, ValueError):
+            pos = -1.0
+        if not 0 <= pos < 1e6:      # NaN 也會在這裡擋下
+            return JSONResponse({"ok": False, "error": "播放位置不對"}, status_code=400)
+        return sound_call(ctrl.seek_sound, sid, pos)
+
     @app.post("/api/sounds/stop")
     def sound_stop():
         return sound_call(ctrl.stop_sound)

@@ -99,8 +99,14 @@ class FakePlayer:
 
     fx = None   # 音效板：(sr, pcm)
 
-    def play_fx(self, sr, pcm):
-        self.fx = (sr, pcm)
+    fx_pos = 0.0
+
+    def play_fx(self, sr, pcm, pos=0.0):
+        self.fx, self.fx_pos = (sr, pcm), pos
+
+    def seek_fx(self, pos):
+        self.fx_pos = pos
+        return self.fx is not None
 
     def stop_fx(self):
         self.fx = None

@@ -225,9 +225,9 @@ dialog .row{display:flex;justify-content:flex-end;gap:8px}
 }
 
 /* ---------- 音效板 ---------- */
-.pads{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.pads{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));grid-auto-flow:dense;gap:8px}
 .pad-wrap{position:relative}
-.pad{width:100%;min-height:64px;display:grid;align-content:center;gap:2px;padding:10px 40px 10px 14px;border:0;border-radius:var(--r-md);
+.pad{width:100%;min-height:64px;display:grid;align-content:center;gap:2px;padding:10px 78px 10px 14px;border:0;border-radius:var(--r-md);
   background:var(--surface);color:var(--text);text-align:left;transition:background .15s,transform .06s}
 .pad:hover{background:var(--surface-hover)}
 .pad:active{transform:scale(.97)}
@@ -236,7 +236,20 @@ dialog .row{display:flex;justify-content:flex-end;gap:8px}
 .pad .sub{display:flex;justify-content:space-between;gap:8px;font-size:12.5px;color:var(--text-3)}
 .pad .sub span:first-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pad[aria-pressed=true] .sub{color:inherit}
-.pad-wrap .row-more{top:14px}
+.pad-wrap .row-more,.pad-wrap .pad-open{top:14px}
+/* 點開音效：時間軸佔滿一整列，後面的按鈕（dense）照樣補滿上一列 */
+.pad-open{position:absolute;right:40px;width:36px;height:36px;border:0;border-radius:var(--r-sm);background:transparent;color:var(--text-2);display:grid;place-items:center}
+.pad-open:hover{background:color-mix(in srgb,var(--text) 8%,transparent)}
+.pad-open svg{transition:transform .2s}
+.pad-open[aria-expanded=true]{color:var(--accent)}
+.pad-open[aria-expanded=true] svg{transform:rotate(180deg)}
+@media (pointer:coarse){.pad-wrap .row-more,.pad-wrap .pad-open{top:10px;height:44px}}
+.fx-panel{grid-column:1/-1;background:var(--surface);border-radius:var(--r-md);padding:10px 14px 10px 8px;display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;column-gap:8px}
+.fx-panel .nm{grid-column:2;font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fx-panel .t{font-size:13.5px;color:var(--text-3);white-space:nowrap}
+.fx-panel .t b{color:var(--text);font-weight:600}
+.fx-panel .icon-btn{grid-column:1;grid-row:1/3;width:44px;height:44px;color:var(--accent)}
+.fx-panel input{grid-column:2/-1;min-height:28px;margin:0}
 .pad-wrap:hover .row-more{opacity:1}
 /* 存成音檔：產生的音檔，新的在上面 */
 .out-seg{width:min(280px,100%)}
@@ -632,6 +645,11 @@ ul.su-tips{margin:0;padding-left:20px;color:var(--text-2);display:grid;gap:4px}
     <section class="card" id="sounds-card">
       <h2>音效板 <span class="acts"><small id="fx-hint"></small><button class="btn-text" id="cv-pick">新增</button></span></h2>
       <div class="pads" id="pads"></div>
+      <div class="fx-panel" id="fx-panel" role="group" hidden>
+        <span class="nm" id="fx-name"></span><span class="t"><b id="fx-cur">0:00.0</b> / <span id="fx-total"></span></span>
+        <button class="icon-btn" id="fx-play"></button>
+        <input type="range" id="fx-range" min="0" step="0.1" value="0" aria-label="播放位置">
+      </div>
       <div class="pads-empty" id="pads-empty" hidden>
         <b>還沒有音效</b>
         <div class="note">貼一個影片網址或選一個音檔，變成一顆按鈕。可以保留原本的聲音，也可以用目前的聲音重唸。音檔也可以直接拖進來</div>
@@ -1018,11 +1036,11 @@ function render(){
   const st = S.settings;
   fillDevices(st);
   $$("[data-key]").forEach(el => {
-    const k = el.dataset.key; if(!(k in st) || el === dragging) return;
+    const k = el.dataset.key; if(!(k in st) || el === dragging || VOL[k]) return;
     if(el.classList.contains("seg")) el.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", b.dataset.v === st[k]));
     else el.value = st[k];
   });
-  Object.keys(st).forEach(k => fmtOut(k, st[k]));
+  Object.keys(st).forEach(k => { if(dragging?.dataset.key !== k && !VOL[k]) fmtOut(k, st[k]); });
   $$("[data-toggle]").forEach(t => t.setAttribute("aria-checked", !!st[t.dataset.toggle]));
   const rw = $('[data-toggle="rewrite"]');
   rw.disabled = st.rewrite_available === false;
@@ -1403,7 +1421,7 @@ function connect(){
   ws.onmessage = m => {
     const e = JSON.parse(m.data);
     if(e.type === "state"){
-      const first = !S; S = e; render();
+      const first = !S; e.fx_at = performance.now(); S = e; render();
       if(first){ (e.logs || []).forEach(x => addLog(x, false)); $("#log").scrollTop = 1e9; }
     } else if(e.type === "level"){
       $("#meter").style.width = (e.in * 100).toFixed(1) + "%";
@@ -1454,15 +1472,29 @@ const isAudio = f => AUDIO_EXT.test(f.name) || /^(audio|video)\//.test(f.type);
 let cvTimer = 0, cvSeen = null, cvInit = false;   // cvSeen：已經提示過的轉換 id（重新整理頁面不要再提示一次）
 const signed = n => (n > 0 ? "+" : n < 0 ? "−" : "") + Math.abs(n);
 const fmtSec = s => { s = Math.max(1, Math.round(s || 0)); return s >= 60 ? `${Math.floor(s / 60)} 分 ${s % 60} 秒` : `${s} 秒`; };
+const PAUSE_SVG = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="7" y="6" width="3.5" height="12" rx="1"/><rect x="13.5" y="6" width="3.5" height="12" rx="1"/></svg>';
+const fxPanel = $("#fx-panel"), fxRange = $("#fx-range");
+const FX = {id:null, pos:0, drag:false, was:false, keep:false, timer:0};   // 點開的音效、播放位置（秒）
 function renderSounds(){
   const list = S.sounds || [], c = S.convert || {}, st = c.state || "";
+  if(FX.id && !list.some(d => d.id === FX.id)) FX.id = null;   // 點開的那個被刪了
   const html = list.map(d => `<div class="pad-wrap"><button class="pad" data-id="${esc(d.id)}" aria-pressed="${S.fx_playing === d.id}"
       title="${S.fx_playing === d.id ? "再按一次停止" : "播到 Discord"}"><span class="nm">${esc(d.name)}</span>
       <span class="sub"><span>${d.raw ? "不變聲" : esc(d.voice)}${d.pitch != null ? " " + signed(d.pitch) : ""}</span><span>${fmtSec(d.seconds)}</span></span></button>
+    <button class="pad-open" data-id="${esc(d.id)}" aria-expanded="${FX.id === d.id}" aria-label="${esc(d.name)}的時間軸" title="時間軸">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
     <button class="row-more" data-kind="sound" data-key="${esc(d.id)}" data-name="${esc(d.name)}" aria-haspopup="menu" aria-expanded="false" aria-label="${esc(d.name)}的更多動作">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button></div>`).join("");
   const pads = $("#pads");
-  if(pads.dataset.html !== html && !menuFor){ pads.innerHTML = html; pads.dataset.html = html; }   // 選單開著時不要重建
+  if(pads.dataset.html !== html && !menuFor && !FX.drag){   // 選單開著、時間軸拖到一半時不要重建
+    const a = document.activeElement, focus = pads.contains(a) ? a : null;
+    pads.innerHTML = html; pads.dataset.html = html;
+    const wrap = FX.id && pads.querySelector(`.pad-open[data-id="${CSS.escape(FX.id)}"]`)?.parentElement;
+    if(wrap) wrap.after(fxPanel);
+    if(focus) (pads.contains(focus) ? focus      // 重建後把鍵盤焦點放回原本的按鈕
+      : pads.querySelector(`.${focus.classList[0]}[data-${focus.dataset.id ? "id" : "key"}="${CSS.escape(focus.dataset.id || focus.dataset.key || "")}"]`))?.focus({preventScroll:true});
+  }
+  fxUI();
   $("#pads-empty").hidden = list.length > 0 || st === "running" || st === "ready";
   $("#fx-hint").textContent = S.fx_playing ? "Esc 停止" : "";
   $("#cv-run").hidden = st !== "running";
@@ -1528,8 +1560,52 @@ function recUI(){
 }
 $("#rec").onclick = () => { recOn = !recOn; api("/api/ptt", {down:recOn}); recUI(); setStatus(S.status); };
 
+// 點開音效的時間軸：正在播就直接跳過去；沒在播就先選好位置，按播放才從那裡開始（不會拖一下就播到 Discord）
+function fxUI(){
+  const d = FX.id && (S.sounds || []).find(x => x.id === FX.id);
+  clearInterval(FX.timer);
+  fxPanel.hidden = !d;
+  if(!d) return;
+  const on = S.fx_playing === d.id;
+  if(FX.was && !on){ if(!FX.keep) FX.pos = 0; FX.keep = false; }   // 播完或停止就回到開頭，按暫停的留在原位
+  FX.was = on;
+  fxPanel.setAttribute("aria-label", `${d.name}的時間軸`);
+  $("#fx-name").textContent = d.name;
+  $("#fx-total").textContent = fmtT(d.seconds || 0);
+  fxRange.max = d.seconds || 0;
+  const b = $("#fx-play"), label = on ? "暫停" : "從這裡播到 Discord";
+  if(b.title !== label){ b.title = label; b.setAttribute("aria-label", label); b.innerHTML = on ? PAUSE_SVG : PLAY_SVG; }
+  const tick = () => {
+    if(FX.drag) return;
+    if(S.fx_playing === FX.id) FX.pos = Math.min(d.seconds || 0, (S.fx_pos || 0) + (performance.now() - S.fx_at) / 1000);
+    fxRange.value = FX.pos; fxTime(FX.pos);
+  };
+  tick();
+  if(on) FX.timer = setInterval(tick, 100);
+}
+function fxTime(t){ const s = fmtT(t); $("#fx-cur").textContent = s; fxRange.setAttribute("aria-valuetext", s); }
+function fxSeek(pos){
+  FX.pos = pos;
+  if(S.fx_playing !== FX.id) return;
+  S.fx_pos = pos; S.fx_at = performance.now();
+  api(`/api/sounds/${FX.id}/seek`, {pos});
+}
+$("#fx-play").onclick = () => {
+  const d = (S.sounds || []).find(x => x.id === FX.id); if(!d) return;
+  if(S.fx_playing === d.id){ FX.keep = true; api("/api/sounds/stop"); return; }
+  if(FX.pos >= d.seconds - .05) FX.pos = 0;
+  api(`/api/sounds/${d.id}/seek`, {pos:FX.pos});
+};
+fxRange.addEventListener("pointerdown", () => { FX.drag = true; });
+fxRange.addEventListener("input", () => fxTime(+fxRange.value));
+fxRange.addEventListener("change", () => fxSeek(+fxRange.value));
+["pointerup", "pointercancel", "lostpointercapture"].forEach(t => fxRange.addEventListener(t, () =>
+  setTimeout(() => { if(FX.drag){ FX.drag = false; renderSounds(); } })));   // 等 change 先跑
+
 $("#pads").onclick = e => {
   const m = e.target.closest(".row-more"); if(m){ openMenu(m); return; }
+  const o = e.target.closest(".pad-open");
+  if(o){ FX.id = FX.id === o.dataset.id ? null : o.dataset.id; FX.pos = 0; FX.was = FX.keep = false; renderSounds(); return; }
   const b = e.target.closest(".pad"); if(b) api(`/api/sounds/${b.dataset.id}/play`);
 };
 // 「新增音效」對話框：第 1 步選來源（網址用 yt-dlp 只下載聲音；音檔直接在瀏覽器讀），
@@ -2007,13 +2083,26 @@ talk.addEventListener("keydown", e => { if((e.key === " " || e.key === "Enter") 
 talk.addEventListener("keyup", e => { if(e.key === " " || e.key === "Enter") press(false); });
 window.addEventListener("blur", () => press(false));
 
-// 設定：拖曳時即時顯示數值，停手 250ms 後送出
+// 設定：拖曳時即時顯示數值，停手 250ms 後送出；音量邊拖邊送（上一次送完才送下一次，順序不會亂）
+const VOL = {};   // 還在送的音量：key → 最新的值；這時不要用伺服器回來的舊值蓋掉滑桿
+async function sendVol(k, v){
+  if(k in VOL){ VOL[k] = {v}; return; }
+  for(VOL[k] = {v}; ; ){
+    const cur = VOL[k];
+    const j = await api("/api/settings", {[k]:cur.v});
+    if(j?.ok && S) S.settings[k] = cur.v;
+    await new Promise(r => setTimeout(r, 50));
+    if(VOL[k] === cur || !j?.ok) break;
+  }
+  delete VOL[k];
+  if(S) render();
+}
 const timers = {};
 function send(k, v){ clearTimeout(timers[k]); timers[k] = setTimeout(() => api("/api/settings", {[k]:v}), 250); }
 $$("input[type=range][data-key]").forEach(el => {
   el.addEventListener("pointerdown", () => dragging = el);
-  el.addEventListener("pointerup", () => dragging = null);
-  el.addEventListener("input", () => { const v = +el.value; fmtOut(el.dataset.key, v); send(el.dataset.key, v); });
+  ["pointerup", "pointercancel"].forEach(t => el.addEventListener(t, () => dragging = null));
+  el.addEventListener("input", () => { const v = +el.value; fmtOut(el.dataset.key, v); (/_volume$/.test(el.dataset.key) ? sendVol : send)(el.dataset.key, v); });
 });
 $$("select[data-key]").forEach(el => el.onchange = () =>
   api("/api/settings", {[el.dataset.key]: el.hasAttribute("data-int") ? +el.value : el.value})
