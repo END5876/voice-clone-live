@@ -67,7 +67,7 @@ legacy_module = types.SimpleNamespace(RVC=LegacyRVC)
 
 # ---------- 音檔轉換（官方整段推論 infer/modules/vc/pipeline.py）的假版本 ----------
 def _load_audio(path, sr):
-    """假的 infer.lib.audio.load_audio：只讀單聲道 16-bit wav，用線性內插換取樣率。"""
+    """只讀單聲道 16-bit wav，用線性內插換取樣率。"""
     import wave
 
     import numpy as np
@@ -123,4 +123,4 @@ class Pipeline:
         return (out * 32767).astype("int16")
 
 
-offline = types.SimpleNamespace(load_audio=_load_audio, Pipeline=Pipeline, decode=_decode, uvr=_uvr)
+offline = types.SimpleNamespace(Pipeline=Pipeline, decode=_decode, uvr=_uvr)

@@ -199,9 +199,10 @@ def create_app(ctrl, hub: EventHub, data_dir: str | Path = "data", host: str | N
 
     # ---------- 轉換音檔 ----------
     @app.post("/api/convert")
-    async def convert(request: Request, name: str = "", start: str = "", end: str = "", uvr: bool = False):
+    async def convert(request: Request, name: str = "", start: str = "", end: str = "", uvr: bool = False,
+                      raw: bool = False):
         """上傳要轉換的音檔（請求本體就是檔案內容）。只留最近一次的檔案，放在 data/convert。
-        start / end 只取一段（秒或 1:23），uvr 先去掉背景音樂。"""
+        start / end 只取一段（秒或 1:23），uvr 先去掉背景音樂，raw 不變聲。"""
         if ctrl.convert_state.get("state") == "running":
             return JSONResponse({"ok": False, "error": "上一個音檔還在轉換，等它做完再試"}, status_code=409)
         work = data_dir / "convert"
@@ -222,7 +223,7 @@ def create_app(ctrl, hub: EventHub, data_dir: str | Path = "data", host: str | N
                 f.write(chunk)
         if size == 0:
             return JSONResponse({"ok": False, "error": "檔案是空的"}, status_code=400)
-        return run(ctrl.convert_file, src, Path(name).name or src.name, start, end, uvr)
+        return run(ctrl.convert_file, src, Path(name).name or src.name, start, end, uvr, raw)
 
     @app.post("/api/convert-url")
     def convert_url(body: dict = Body(...)):
@@ -246,8 +247,9 @@ def create_app(ctrl, hub: EventHub, data_dir: str | Path = "data", host: str | N
 
     @app.post("/api/convert/source")
     def convert_source(body: dict = Body(...)):
-        """從網址新增音效，第二步：{start, end, uvr} 用選好的那段轉換。"""
-        return run(ctrl.convert_source, body.get("start"), body.get("end"), bool(body.get("uvr")))
+        """從網址新增音效，第二步：{start, end, uvr, raw} 用選好的那段轉換（raw = 不變聲）。"""
+        return run(ctrl.convert_source, body.get("start"), body.get("end"), bool(body.get("uvr")),
+                   bool(body.get("raw")))
 
     @app.post("/api/convert/discard")
     def convert_discard():

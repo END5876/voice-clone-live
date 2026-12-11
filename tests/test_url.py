@@ -186,3 +186,58 @@ def test_web_convert_url(voice_dir, tmp_path, tts_url, rvc_port, monkeypatch, fa
     # 下載好、還沒剪的時候改成上傳音檔：下載的那個丟掉
     assert client.post("/api/convert?name=b.wav", content=wav).json()["ok"]
     assert ctrl.wait_idle(20) and ctrl.source_path() is None and ctrl.snapshot()["convert"]["state"] == "done"
+
+
+def test_raw_sound_keeps_original_audio(voice_dir, tmp_path, tts_url, rvc_port, monkeypatch, fake_tool):
+    """不變聲的音效：語音克隆模式也能加、不經過引擎；之後可以選一個聲音轉換。"""
+    from fastapi.testclient import TestClient
+
+    from app.web import EventHub, create_app
+
+    ctrl, player, events = make_ctrl(voice_dir, tmp_path, tts_url, rvc_port, default="alice")   # alice 沒有 RVC
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(ctrl, "tool_status", lambda: {"url": True, "uvr": True})
+    client = TestClient(create_app(ctrl, EventHub(), data_dir="data"))
+    wav = _wav16k(tmp_path / "s.wav", 2.0).read_bytes()
+
+    def add(**q):
+        r = client.post("/api/convert", params={"raw": "true", **q}, content=wav)
+        assert r.json()["ok"], r.text
+        assert wait_for(lambda: ctrl.convert_state.get("state") in ("done", "fail"), 20)
+        assert not any((tmp_path / "data" / "convert").glob("*")), "暫存檔要清掉"
+        return ctrl.snapshot()
+
+    st = add(name="鈴聲.wav")
+    d = st["sounds"][0]
+    assert st["convert"]["state"] == "done" and d["name"] == "鈴聲" and d["raw"] and d["repitch"]
+    assert d["voice"] == "" and d["pitch"] is None and abs(d["seconds"] - 2.0) < 0.05
+    assert not ctrl.rvc.connected, "不變聲不用啟動引擎"
+    sr, x = _read_wav(ctrl.sounds.path(d["id"]))
+    peak = np.fft.rfftfreq(len(x), 1 / sr)[np.abs(np.fft.rfft(x)).argmax()]
+    assert sr == 48000 and abs(peak - 220) < 2, "音高跟原本的一樣"
+    assert ctrl.sounds.src_path(d["id"]).read_bytes() == wav, "留著原始檔"
+
+    d = add(name="剪.wav", start="0.5", end="1.2")["sounds"][1]
+    assert abs(d["seconds"] - 0.7) < 0.02
+    sr, x = _read_wav(ctrl.sounds.src_path(d["id"]))
+    assert abs(len(x) / sr - 0.7) < 0.02, "留的是剪好的那段"
+
+    st = add(name="x.wav", start="10")
+    assert st["convert"]["state"] == "fail" and "超過" in st["convert"]["text"]
+    r = client.post("/api/convert?name=x.txt&raw=true", content=b"\x00" * 1000)
+    assert r.json()["ok"] and wait_for(lambda: ctrl.convert_state.get("state") == "fail")
+    assert "讀不了" in ctrl.convert_state["text"]
+
+    assert client.post("/api/convert-url", json={"url": "https://ok/watch?v=1"}).json()["ok"]
+    assert wait_for(lambda: ctrl.convert_state.get("state") == "ready", 20)
+    assert client.post("/api/convert/source", json={"raw": True}).json()["ok"]
+    assert wait_for(lambda: ctrl.convert_state.get("state") in ("done", "fail"), 20)
+    assert ctrl.snapshot()["sounds"][-1]["name"] == "測試影片 v1.2" and len(ctrl.sounds.items) == 3
+
+    # 之後想變聲：要選聲音；轉完就不再是「不變聲」
+    r = client.post(f"/api/sounds/{d['id']}/pitch", json={"pitch": 3})
+    assert r.status_code == 400 and "選一個聲音" in r.json()["error"]
+    assert client.post(f"/api/sounds/{d['id']}/pitch", json={"pitch": 3, "voice": "bob"}).json()["ok"]
+    assert ctrl.wait_idle(20)
+    d = ctrl.sounds.get(d["id"])
+    assert "raw" not in d and d["voice_key"] == "bob" and d["pitch"] == 3 and ctrl.convert_state["state"] == "done"

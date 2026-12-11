@@ -619,13 +619,12 @@ ul.su-tips{margin:0;padding-left:20px;color:var(--text-2);display:grid;gap:4px}
     </section>
 
     <section class="card" id="sounds-card">
-      <h2>音效板 <span class="acts"><small id="fx-hint"></small><button class="btn-text only-rvc" id="cv-pick">新增</button></span></h2>
+      <h2>音效板 <span class="acts"><small id="fx-hint"></small><button class="btn-text" id="cv-pick">新增</button></span></h2>
       <div class="pads" id="pads"></div>
       <div class="pads-empty" id="pads-empty" hidden>
         <b>還沒有音效</b>
-        <div class="note only-rvc">貼一個影片網址或選一個音檔，用目前的聲音和音高重唸，變成一顆按鈕。音檔也可以直接拖進來</div>
-        <div class="note only-clone">切到「即時變聲」才能新增：音檔會用那個聲音的 RVC 模型重唸</div>
-        <button class="btn btn-primary only-rvc" id="cv-pick-empty">新增音效</button>
+        <div class="note">貼一個影片網址或選一個音檔，變成一顆按鈕。可以保留原本的聲音，也可以用目前的聲音重唸。音檔也可以直接拖進來</div>
+        <button class="btn btn-primary" id="cv-pick-empty">新增音效</button>
       </div>
       <div class="cv" id="cv-run" hidden>
         <div class="cv-file"><span class="nm" id="cv-run-name"></span><span class="t"><b id="cv-elapsed">0</b>秒</span></div>
@@ -820,7 +819,6 @@ ul.su-tips{margin:0;padding-left:20px;color:var(--text-2);display:grid;gap:4px}
 <dialog id="add-dlg">
   <form method="dialog" novalidate>
     <h3 id="add-h">新增音效</h3>
-    <p class="note" id="add-sub"></p>
     <div class="add-step" id="add-step1">
       <div class="seg" id="add-src" role="group" aria-label="來源">
         <button type="button" data-v="file" aria-pressed="true">音檔</button><button type="button" data-v="url" aria-pressed="false">網址</button>
@@ -852,7 +850,13 @@ ul.su-tips{margin:0;padding-left:20px;color:var(--text-2);display:grid;gap:4px}
         <label>開始<input class="tin" id="add-start" autocomplete="off" inputmode="decimal"></label>
         <label>結束<input class="tin" id="add-end" autocomplete="off" inputmode="decimal"></label>
       </div>
-      <div class="switch"><span id="l-uvr">去掉背景音樂</span>
+      <div>
+        <div class="seg" id="add-mode" role="group" aria-label="要不要變聲">
+          <button type="button" data-v="voice" aria-pressed="true">變聲</button><button type="button" data-v="raw" aria-pressed="false">不變聲</button>
+        </div>
+        <div class="note" id="add-mode-note" style="margin-top:6px"></div>
+      </div>
+      <div class="switch" id="add-uvr-row"><span id="l-uvr">去掉背景音樂</span>
         <button type="button" class="toggle" id="add-uvr" role="switch" aria-checked="false" aria-labelledby="l-uvr"></button>
         <div class="note" id="add-uvr-note"></div>
       </div>
@@ -1411,7 +1415,7 @@ function renderSounds(){
   const list = S.sounds || [], c = S.convert || {}, st = c.state || "";
   const html = list.map(d => `<div class="pad-wrap"><button class="pad" data-id="${esc(d.id)}" aria-pressed="${S.fx_playing === d.id}"
       title="${S.fx_playing === d.id ? "再按一次停止" : "播到 Discord"}"><span class="nm">${esc(d.name)}</span>
-      <span class="sub"><span>${esc(d.voice)}${d.pitch != null ? " " + signed(d.pitch) : ""}</span><span>${fmtSec(d.seconds)}</span></span></button>
+      <span class="sub"><span>${d.raw ? "不變聲" : esc(d.voice)}${d.pitch != null ? " " + signed(d.pitch) : ""}</span><span>${fmtSec(d.seconds)}</span></span></button>
     <button class="row-more" data-kind="sound" data-key="${esc(d.id)}" data-name="${esc(d.name)}" aria-haspopup="menu" aria-expanded="false" aria-label="${esc(d.name)}的更多動作">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button></div>`).join("");
   const pads = $("#pads");
@@ -1421,7 +1425,7 @@ function renderSounds(){
   $("#cv-run").hidden = st !== "running";
   $("#cv-err").hidden = st !== "fail";
   $("#cv-err-text").textContent = c.text || "";
-  $("#cv-pick").disabled = $("#cv-pick-empty").disabled = (st === "running" && c.stage !== "download") || !cur()?.rvc;
+  $("#cv-pick").disabled = $("#cv-pick-empty").disabled = st === "running" && c.stage !== "download";
   $("#cv-ready").hidden = st !== "ready";
   $("#cv-ready-name").textContent = st === "ready" ? c.name || "" : "";
   clearInterval(cvTimer);
@@ -1431,7 +1435,7 @@ function renderSounds(){
     $("#cv-bar").classList.toggle("det", pct != null);
     $("#cv-bar").style.setProperty("--p", `${pct ?? 0}%`);
     $("#cv-note").textContent = dl ? "正在下載影片的聲音，好了再選要哪一段"
-      : (c.uvr ? "去掉背景音樂、轉換中" : "轉換中") + "，這段時間即時變聲會暫停";
+      : c.raw ? "處理中" : (c.uvr ? "去掉背景音樂、轉換中" : "轉換中") + "，這段時間即時變聲會暫停";
     const tick = () => { $("#cv-elapsed").textContent = Math.max(0, Math.round(Date.now() / 1000 - c.started)); };
     tick(); cvTimer = setInterval(tick, 1000);
   }
@@ -1489,7 +1493,7 @@ $("#pads").onclick = e => {
 // 第 2 步看波形裁剪、試聽（只有聲音，不顯示影片），選好再加入（可以先去掉背景音樂）
 const addDlg = $("#add-dlg"), cvPick = $("#cv-file"), trAudio = $("#tr-audio"), trCanvas = $("#tr-canvas"), trWave = $("#tr-wave");
 const MAX_CLIP = 20 * 60, WAVE_MAX_S = 30 * 60, PEAK_RATE = 100;   // 一次最多 20 分鐘；超過 30 分鐘不畫波形；每秒 100 個峰值
-const ADD = {step:1, src:"file", file:null, uvr:false, waiting:null};   // waiting：送出下載時的 convert id，等新的那個好
+const ADD = {step:1, src:"file", file:null, uvr:false, raw:false, waiting:null};   // waiting：送出下載時的 convert id，等新的那個好
 const TR = {kind:"", url:"", dur:0, peaks:null, s:0, e:0, v0:0, v1:0, drag:null, raf:0, stopAt:null, token:0};
 function fmtT(t){
   t = Math.round(Math.max(0, t) * 10) / 10;
@@ -1509,6 +1513,9 @@ async function req(url, opts){
 }
 const postJSON = (url, body) => req(url, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body || {})});
 
+// 「變聲」要在即時變聲模式、而且目前的聲音有 RVC 模型；不然只能「不變聲」
+const addCanVoice = () => S?.mode === "rvc" && !!cur()?.rvc;
+const addRaw = () => ADD.raw || !addCanVoice();
 function addUI(){
   const t = S?.tools || {}, urlOK = t.url !== false, c = S?.convert || {};
   if(ADD.waiting != null && c.id != null && c.id !== ADD.waiting){   // 等的下載有結果了
@@ -1536,7 +1543,11 @@ function addUI(){
   $("#add-uvr").setAttribute("aria-checked", ADD.uvr);
   $("#add-uvr-note").textContent = uvrOK ? "只留人聲再轉換，多花一點時間" : "缺少去背景聲的模型，把整包重新解壓一次才能用";
   $("#add-h").textContent = step2 ? "選要哪一段" : "新增音效";
-  $("#add-sub").textContent = step2 && cur()?.rvc ? `用${cur().name}的聲音重唸，音高照現在的設定，之後還能改` : "";
+  const raw = addRaw(), canVoice = addCanVoice();
+  $$("#add-mode button").forEach(b => { b.setAttribute("aria-pressed", (b.dataset.v === "raw") === raw); b.disabled = b.dataset.v === "voice" && !canVoice; });
+  $("#add-mode-note").textContent = !raw ? `用${cur().name}的聲音重唸，音高照現在的設定，之後還能改`
+    : canVoice ? "保留音效原本的聲音" : `保留音效原本的聲音。要變聲的話，${S?.mode !== "rvc" ? "先切到「即時變聲」" : "先選一個有即時變聲模型的聲音"}`;
+  $("#add-uvr-row").hidden = raw;
   $("#add-back").hidden = !step2;
   $("#add-cancel").textContent = dl ? "關閉" : "取消";
   const ok = $("#add-ok");
@@ -1547,7 +1558,7 @@ function addUI(){
 }
 function addErr(msg){ $("#add-err").hidden = !msg; $("#add-err-text").textContent = msg || ""; }
 function openAdd({file=null, url=""} = {}){
-  if(S?.mode !== "rvc"){ toast("先切到「即時變聲」才能新增音效", {error:true}); return; }
+  if(!S) return;
   const c = S?.convert || {};
   if(c.state === "running" && c.stage !== "download"){ toast("上一個音檔還在轉換，等它做完再試", {error:true}); return; }
   addErr("");
@@ -1571,6 +1582,7 @@ cvPick.onchange = () => {
   addErr(""); openTrimFile(f);
 };
 $("#add-url").oninput = () => { addErr(""); addUI(); };
+$("#add-mode").onclick = e => { const b = e.target.closest("button"); if(b && !b.disabled){ ADD.raw = b.dataset.v === "raw"; addUI(); } };
 $("#add-uvr").onclick = () => { ADD.uvr = !ADD.uvr; addUI(); };
 $("#add-cancel").onclick = () => {
   if(ADD.step === 2){ if(TR.kind === "url") api("/api/convert/discard"); trReset(); ADD.step = 1; }
@@ -1592,18 +1604,18 @@ addDlg.querySelector("form").addEventListener("submit", async e => {
     if(!j.ok){ addErr(j.error || "沒有成功，再試一次"); addUI(); return; }
     ADD.waiting = before; addUI(); return;
   }
-  const sel = trSel();
+  const raw = addRaw(), sel = {...trSel(), uvr:ADD.uvr && !raw, raw};
   trAudio.pause();
   const j = TR.kind === "url"
-    ? await postJSON("/api/convert/source", {...sel, uvr:ADD.uvr})
-    : await req(`/api/convert?${new URLSearchParams({name:ADD.file.name, ...sel, uvr:ADD.uvr})}`, {method:"POST", body:ADD.file});
+    ? await postJSON("/api/convert/source", sel)
+    : await req(`/api/convert?${new URLSearchParams({name:ADD.file.name, ...sel})}`, {method:"POST", body:ADD.file});
   if(!j.ok){ addErr(j.error || "沒有成功，再試一次"); addUI(); return; }
   trReset(); ADD.step = 1; $("#add-url").value = "";
   addDlg.close();
 });
 // 在頁面上（不在輸入框裡）貼上網址，直接打開「新增音效」
 addEventListener("paste", e => {
-  if(S?.mode !== "rvc" || addDlg.open || e.target.closest?.("input,textarea,[contenteditable]")) return;
+  if(!S || addDlg.open || e.target.closest?.("input,textarea,[contenteditable]")) return;
   const t = (e.clipboardData?.getData("text") || "").trim();
   if(/^https?:\/\/\S+$/i.test(t) && S?.tools?.url !== false){ e.preventDefault(); openAdd({url:t}); }
 });
@@ -1825,7 +1837,7 @@ async function pitchSound(id){
   const dlg = $("#pitch-dlg"), r = $("#pitch-range"), sel = $("#pitch-voice"), orig = d.pitch ?? 0;
   const have = rv.some(v => v.key === d.voice_key);
   // 當初的聲音不在了：多放一個停用的選項說明，預設改選第一個
-  sel.innerHTML = (have ? "" : `<option value="" disabled>${esc(d.voice || "原本的聲音")}（已經不在了）</option>`)
+  sel.innerHTML = (have ? "" : `<option value="" disabled>${d.raw ? "不變聲（目前）" : `${esc(d.voice || "原本的聲音")}（已經不在了）`}</option>`)
     + rv.map(v => `<option value="${esc(v.key)}">${esc(v.name)}${v.key === d.voice_key ? "（目前）" : ""}</option>`).join("");
   sel.value = have ? d.voice_key : rv[0].key;
   const show = () => {
@@ -1833,7 +1845,7 @@ async function pitchSound(id){
     $("#pitch-ok").disabled = sel.value === d.voice_key && +r.value === orig;
   };
   $("#pitch-title").textContent = `換「${d.name}」的聲音／音高`;
-  $("#pitch-note").textContent = `用原始音檔重新轉換；現在是 ${d.voice || "?"} ${signed(orig)}`;
+  $("#pitch-note").textContent = `用原始音檔重新轉換；現在是 ${d.raw ? "不變聲" : `${d.voice || "?"} ${signed(orig)}`}`;
   r.value = have ? orig : (rv[0].pitch ?? 0);
   // 換聲音時音高帶入那個聲音在介面上調的值；換回原本的聲音就回到原本的音高
   sel.onchange = () => { r.value = sel.value === d.voice_key ? orig : (rv.find(v => v.key === sel.value)?.pitch ?? 0); show(); };
@@ -1862,10 +1874,10 @@ async function renameVoice(key, name){
   if(j?.ok) toast(`已改名為 ${nm}`);
 }
 
-// 整頁都可以拖放：.zip 匯入聲音；即時變聲模式下的音檔轉換成音效
+// 整頁都可以拖放：.zip 匯入聲音；音檔加入音效板
 let dragDepth = 0;
 const hasFiles = e => [...(e.dataTransfer?.types || [])].includes("Files");
-const dragsAudio = e => S?.mode === "rvc" && [...(e.dataTransfer?.items || [])].some(i => /^(audio|video)\//.test(i.type));
+const dragsAudio = e => [...(e.dataTransfer?.items || [])].some(i => /^(audio|video)\//.test(i.type));
 addEventListener("dragenter", e => {
   if(!hasFiles(e)) return; e.preventDefault(); dragDepth++;
   $("#drop-text").textContent = dragsAudio(e) ? "放開就加入音效" : "放開就匯入聲音";

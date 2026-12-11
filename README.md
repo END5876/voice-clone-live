@@ -27,6 +27,7 @@
 | `runtime\` | 主程式的可攜 Python 3.12（約 2 GB） | `scripts\build_runtime.ps1` |
 | `engines\gpt-sovits\` | GPT-SoVITS v2Pro 推論需要的部分，含自己的 `runtime\`（約 8 GB） | `scripts\copy_engines.ps1` |
 | `engines\rvc\` | RVC 推論需要的部分，含自己的 `runtime\`（約 7 GB） | `scripts\copy_engines.ps1` |
+| `engines\ffmpeg\` | `ffmpeg.exe`（LGPL 版，約 130 MB） | `scripts\get_ffmpeg.ps1` |
 | `engines\yt-dlp\` | 音效板「從網址新增」用的 `yt-dlp.exe`＋`deno.exe`（YouTube 要 JS 執行環境，約 130 MB） | `scripts\get_ytdlp.ps1` |
 | `models\whisper\` | Whisper large-v3-turbo（1.6 GB） | 第一次切到語音克隆時自動下載 |
 | `voices\` | 聲音，一個聲音一個資料夾，可以隨時增減 | 介面匯入或直接放 |
@@ -64,9 +65,13 @@ powershell -ExecutionPolicy Bypass -File scripts\copy_engines.ps1 -GptSovits <�
 
 REM 1b. 音效板「從網址新增」用的 yt-dlp 和 deno（從 GitHub 下載最新版到 engines\yt-dlp）
 powershell -ExecutionPolicy Bypass -File scripts\get_ytdlp.ps1
+powershell -ExecutionPolicy Bypass -File scripts\get_ffmpeg.ps1
 
 REM 2. 主程式的可攜 Python
 powershell -ExecutionPolicy Bypass -File scripts\build_runtime.ps1
+
+:: VC++ 執行元件（放進 runtime 和 engines\rvc\runtime；要在兩個都有了之後才執行）
+powershell -ExecutionPolicy Bypass -File scripts\add_vcredist.ps1
 
 REM 3. 執行一次 start.bat，切到語音克隆，讓 Whisper 模型下載到 models\whisper
 start.bat

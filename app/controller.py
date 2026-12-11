@@ -725,34 +725,41 @@ class Controller:
         uvr = Path(self.cfg.engines.rvc_dir) / "assets" / "uvr5_weights" / f"{UVR_MODEL}.pth"
         return {"url": ytdl.exe() is not None, "uvr": uvr.is_file()}
 
-    def _convert_opts(self, start, end, uvr: bool) -> dict:
-        """新增音效的共用檢查：模式、聲音、片段時間、去背景聲。回傳要給 RVCClient.convert 的選項。"""
+    def _convert_opts(self, start, end, uvr: bool, raw: bool = False) -> dict:
+        """新增音效的共用檢查：模式、聲音、片段時間、去背景聲。回傳要給 RVCClient.convert 的選項。
+        raw（不變聲）用不到引擎：不檢查模式與聲音、不去背景聲，只回傳 start / end。"""
         if self.convert_state.get("state") == "running":
             raise ValueError("上一個音檔還在轉換，等它做完再試")
-        if self.mode != "rvc":
-            raise ValueError("先切到「即時變聲」再轉換音檔")
-        v = self.voices.current
-        if not v or not v.has_rvc:
-            raise ValueError("目前的聲音沒有即時變聲模型，換一個聲音再試")
+        if not raw:
+            if self.mode != "rvc":
+                raise ValueError("先切到「即時變聲」再轉換音檔")
+            v = self.voices.current
+            if not v or not v.has_rvc:
+                raise ValueError("目前的聲音沒有即時變聲模型，換一個聲音再試")
         start = parse_time(start, "開始時間")
         end = parse_time(end, "結束時間")
         if start is not None and end is not None and end <= start:
             raise ValueError("結束時間要比開始時間晚")
+        if raw:
+            return {"start": start, "end": end}
         if uvr and not self.tool_status()["uvr"]:
             raise ValueError("缺少去背景聲的模型（engines\\rvc\\assets\\uvr5_weights），把整包重新解壓一次")
         if not uvr and start is None and end is None:
             return {}
         return {"start": start, "end": end, "uvr": bool(uvr)}
 
-    def convert_file(self, src, name: str = "", start=None, end=None, uvr: bool = False):
+    def convert_file(self, src, name: str = "", start=None, end=None, uvr: bool = False, raw: bool = False):
         """用目前的聲音（RVC）轉換一整個音檔，做完存成音效板的按鈕。進度放在 snapshot()["convert"]。
-        start / end（秒或 "1:23"）只取一段；uvr = 先用 UVR5 去掉背景音樂。"""
-        opts = self._convert_opts(start, end, uvr)
+        start / end（秒或 "1:23"）只取一段；uvr = 先用 UVR5 去掉背景音樂；raw = 不變聲，照原本的聲音存。"""
+        opts = self._convert_opts(start, end, uvr, raw)
         v = self.voices.current
         src = Path(src)
         if self._source is not None and self._source != src:
             self._drop_source()                 # 下載好還沒剪的那個不要了
         self._convert_seq += 1
+        if raw:
+            self._start_raw_sound(src, {"id": self._convert_seq, "name": name or src.name}, opts)
+            return
         self.convert_state = {"state": "running", "id": self._convert_seq, "name": name or src.name,
                               "voice": v.name, "started": time.time(), "stage": "convert", "uvr": bool(uvr)}
         self.log("info", f"開始轉換音檔「{self.convert_state['name']}」，轉換時即時變聲會暫停")
@@ -816,20 +823,59 @@ class Controller:
         p = self._source
         return p if self.convert_state.get("state") == "ready" and p and p.is_file() else None
 
-    def convert_source(self, start=None, end=None, uvr: bool = False):
-        """從網址新增音效，第二步：用介面上選的那一段（＋選用的去背景聲）轉換，存進音效板。"""
+    def convert_source(self, start=None, end=None, uvr: bool = False, raw: bool = False):
+        """從網址新增音效，第二步：用介面上選的那一段（＋選用的去背景聲）轉換，存進音效板。raw = 不變聲。"""
         src = self.source_path()
         if src is None:
             raise ValueError("下載的檔案不見了，重新貼一次網址")
-        opts = self._convert_opts(start, end, uvr)
+        opts = self._convert_opts(start, end, uvr, raw)
         v = self.voices.current
         st = self.convert_state
         self._source = None
+        if raw:
+            self._start_raw_sound(src, {"id": st["id"], "name": st["name"], "title": True}, opts)
+            return
         self.convert_state = {"state": "running", "id": st["id"], "name": st["name"], "voice": v.name,
                               "started": time.time(), "stage": "convert", "uvr": bool(uvr), "title": True}
         self.log("info", f"開始轉換「{st['name']}」，轉換時即時變聲會暫停")
         self.push_state()
         self._job(self._run_convert, src, v.key, st["id"], None, None, opts)
+
+    def _start_raw_sound(self, src: Path, st: dict, opts: dict):
+        """新增不變聲的音效：只解碼、剪片段，不用變聲引擎，所以不排進 _jobs（免得等引擎啟動）。"""
+        self.convert_state = {**st, "state": "running", "started": time.time(), "stage": "raw", "raw": True}
+        self.push_state()
+        threading.Thread(target=self._run_raw_sound, args=(src, self.convert_state, opts),
+                         name="raw-sound", daemon=True).start()
+
+    def _run_raw_sound(self, src: Path, st: dict, opts: dict):
+        from .sounds import RAW_SR, decode_audio, write_wav
+        dst = src.with_name("out.wav")
+        try:
+            if self.sounds is None:
+                raise ValueError("音效板沒有啟用")
+            x = decode_audio(src, **opts)
+            # 疊加取樣時可能略微超過 1.0；先壓回來，免得寫成 16-bit 時被硬截斷
+            write_wav(dst, RAW_SR, x / max(1.0, float(np.abs(x).max())))
+            keep = src
+            if opts["start"] is not None or opts["end"] is not None:   # 留剪好的那段，之後想換成某個聲音時用
+                keep = src.with_name("pre.wav")
+                shutil.copyfile(dst, keep)
+            name = st["name"] if st.get("title") else Path(st["name"]).stem
+            sound = self.sounds.add(dst, name, src=keep, raw=True)
+        except Exception as e:  # noqa: BLE001
+            if not isinstance(e, ValueError):
+                traceback.print_exc()
+            done = {**st, "state": "fail", "text": str(e)}
+            self.log("error", f"加入音效失敗：{e}")
+        else:
+            done = {**st, "state": "done", "sound": sound["id"], "seconds": sound["seconds"]}
+            self.log("info", f"已加入音效板「{sound['name']}」（不變聲）")
+        # 先清暫存再改狀態：狀態一改就能加下一個，那時同名的檔案可能已經是新的了
+        for f in (dst, src, src.with_name("pre.wav")):
+            f.unlink(missing_ok=True)
+        self.convert_state = done
+        self.push_state()
 
     def discard_source(self):
         """不要了：刪掉下載好、還沒轉換的音檔。"""
@@ -862,6 +908,8 @@ class Controller:
             if not v.has_rvc:
                 raise ValueError(f"「{v.name}」沒有即時變聲模型，不能用來轉換音效")
         else:
+            if d.get("raw"):
+                raise ValueError("這是不變聲的音效，要先選一個聲音才能轉換")
             v = self.voices.voices.get(old)
             if v is None or not v.has_rvc:
                 raise ValueError(f"當初用的聲音「{d.get('voice') or old}」已經不在了，選一個別的聲音重新轉換")

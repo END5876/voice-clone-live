@@ -1,7 +1,8 @@
 """音效板：轉換好的音檔存成一顆顆按鈕，按下去播到送給 Discord 的輸出。
 
 data/sounds/
-  sounds.json      [{id, name, voice, voice_key, pitch, src, seconds, created}]，照加入順序
+  sounds.json      [{id, name, voice, voice_key, pitch, src, seconds, created}]，照加入順序；
+                   不變聲的音效多一個 raw: true，沒有聲音和音高
   <id>.wav         16-bit 單聲道，存的時候已經把音量拉到差不多
   <id>.src.<副檔名> 使用者上傳的原始音檔：事後調整音高時拿它重新轉換
   *.del            刪掉的（同一次執行內可以復原；下次啟動清掉）
@@ -19,6 +20,8 @@ from pathlib import Path
 
 import numpy as np
 
+RAW_SR = 48000        # 不變聲的音效：解碼成這個取樣率
+RAW_MAX_S = 20 * 60   # 一次最長 20 分鐘（跟 RVC 轉換一樣）
 TARGET_RMS = 0.1      # 約 −20 dBFS，跟正常講話差不多大聲
 PEAK_MAX = 0.9
 NAME_MAX = 40
@@ -44,6 +47,44 @@ def write_wav(path, sr: int, x: np.ndarray):
         w.setsampwidth(2)
         w.setframerate(int(sr))
         w.writeframes(pcm.tobytes())
+
+
+def decode_audio(path, start: float | None = None, end: float | None = None) -> np.ndarray:
+    """用 av（faster-whisper 帶的）解碼各種音檔／影片的聲音，回傳 RAW_SR 單聲道 float32，只取 start～end 秒。
+    不經過變聲引擎。讀不了、沒有聲音、太長都丟 ValueError（訊息直接給使用者看）。"""
+    import av
+    start = max(0.0, float(start or 0))
+    limit = start + RAW_MAX_S + 1            # 太長的不必整個解碼完
+    stop = limit if end is None else min(float(end), limit)
+    chunks, t0 = [], None
+    try:
+        with av.open(str(path)) as c:
+            st = next((s for s in c.streams if s.type == "audio"), None)
+            if st is None:
+                raise ValueError("這個檔案裡沒有聲音")
+            if start > 0:
+                c.seek(int(start * 1_000_000))       # 微秒；往前跳到最近的影格
+            rs = av.AudioResampler(format="flt", layout="mono", rate=RAW_SR)
+            for f in c.decode(st):
+                if f.time is not None and f.time > stop:
+                    break
+                if t0 is None:
+                    t0 = f.time or 0.0
+                chunks += [o.to_ndarray().reshape(-1) for o in rs.resample(f)]
+            if chunks:
+                chunks += [o.to_ndarray().reshape(-1) for o in rs.resample(None)]
+    except av.error.FFmpegError as e:
+        raise ValueError("讀不了這個檔案，換成 wav、mp3 或 m4a 再試") from e
+    x = np.concatenate(chunks).astype(np.float32) if chunks else np.zeros(0, np.float32)
+    x = x[max(0, round((start - (t0 or 0.0)) * RAW_SR)):]
+    x = x[:max(0, round((stop - start) * RAW_SR))]
+    if start and not len(x):
+        raise ValueError("開始時間超過檔案的長度了")
+    if len(x) > RAW_MAX_S * RAW_SR:
+        raise ValueError(f"檔案太長，一次最多 {RAW_MAX_S // 60} 分鐘，選短一點的範圍")
+    if len(x) < 0.1 * RAW_SR or not np.abs(x).max() > 1e-4:
+        raise ValueError("這一段沒有聲音，或太短")
+    return x
 
 
 def normalize(x: np.ndarray) -> np.ndarray:
@@ -142,6 +183,7 @@ class SoundBank:
             d["pitch"], d["seconds"] = int(pitch), round(len(x) / sr, 2)
             if voice_key is not None:
                 d["voice"], d["voice_key"] = voice or voice_key, voice_key
+                d.pop("raw", None)               # 本來不變聲的，現在變成某個聲音了
             self._save()
         return d
 

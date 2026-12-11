@@ -177,7 +177,7 @@ class Engine:
                 except ImportError:
                     from tools import rvc_for_realtime as rvc_module  # 舊版（1006）
         self.rvc_mod = rvc_module
-        self.offline = offline        # 音檔轉換用的官方整段推論（load_audio、Pipeline）；None = 用到時再 import
+        self.offline = offline        # 音檔轉換用的官方整段推論（Pipeline）；None = 用到時再 import
         self._pipe = self._pipe_owner = None
         self.rvc = None
         self.p = dict(DEFAULTS)
@@ -312,11 +312,9 @@ class Engine:
     # ---------- 音檔轉換（照 WebUI「模型推理」的 vc_single，整段一次推論）----------
     def _offline(self):
         if self.offline is None:
-            from infer.lib.audio import load_audio
             from infer.modules.vc.pipeline import Pipeline
             os.environ.setdefault("rmvpe_root", "assets/rmvpe")
-            self.offline = types.SimpleNamespace(load_audio=load_audio, Pipeline=Pipeline,
-                                                 decode=decode_segment, uvr=self._uvr)
+            self.offline = types.SimpleNamespace(Pipeline=Pipeline, decode=decode_segment, uvr=self._uvr)
         return self.offline
 
     def _uvr(self, wav_in: str, out_dir: str) -> str:
@@ -384,8 +382,12 @@ class Engine:
         if params.get("uvr") or params.get("start") or params.get("end") not in (None, ""):
             pre = src = self._prepare(src, dst, params)
         try:
-            audio = np.asarray(off.load_audio(src, 16000), dtype=np.float32)
+            # 不用官方的 infer.lib.audio.load_audio：它會叫外部的 ffmpeg.exe，別人的電腦上沒有
+            audio = np.asarray(off.decode(src, 16000), dtype=np.float32)
+        except NoAudio as e:
+            raise ValueError(str(e)) from e
         except Exception as e:  # noqa: BLE001
+            log(f"讀不了音檔：{type(e).__name__}: {e}")
             raise ValueError("讀不了這個檔案，換成 wav、mp3 或 m4a 再試") from e
         seconds = len(audio) / 16000
         if seconds < 0.5 or not np.abs(audio).max() > 1e-4:

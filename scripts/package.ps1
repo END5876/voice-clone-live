@@ -31,6 +31,14 @@ if (-not (Test-Path (Join-Path $root "engines\rvc\assets\uvr5_weights\HP5_only_m
 if (-not (Test-Path (Join-Path $root "engines\yt-dlp\yt-dlp.exe"))) {
     throw "缺少 engines\yt-dlp\yt-dlp.exe（音效板從網址新增用）。先執行 scripts\get_ytdlp.ps1"
 }
+if (-not (Test-Path (Join-Path $root "engines\ffmpeg\ffmpeg.exe"))) {
+    throw "缺少 engines\ffmpeg\ffmpeg.exe。先執行 scripts\get_ffmpeg.ps1"
+}
+foreach ($d in "runtime", "engines\rvc\runtime") {
+    if (-not (Test-Path (Join-Path $root "$d\msvcp140.dll"))) {
+        throw "$d 裡沒有 VC++ 執行元件，沒裝過的電腦會打不開。先執行 scripts\add_vcredist.ps1"
+    }
+}
 if (-not $rvcOnly -and -not (Get-ChildItem (Join-Path $root "models\whisper") -Recurse -Filter "model.bin" -ErrorAction SilentlyContinue)) {
     throw "models\whisper 裡沒有 Whisper 模型。先執行一次 start.bat 並切到語音克隆，讓它下載完"
 }
@@ -59,7 +67,7 @@ function Test-Rvc($v) { [bool](Get-ChildItem (Join-Path $root "voices\$v\rvc") -
 $items = @("變聲裊器.exe", "app", "rvc_bridge", "scripts", "runtime", "config.yaml", "main.py",
            "requirements.txt", "start.bat", "使用說明.txt", "疑難排解-給AI看.md", "drivers")
 if ($rvcOnly) {
-    $items += @("engines/rvc", "engines/yt-dlp")
+    $items += @("engines/rvc", "engines/yt-dlp", "engines/ffmpeg")
     $noRvc = @($Voices | Where-Object { -not (Test-Rvc $_) })
     if ($picked -and $noRvc) { throw "這些聲音沒有即時變聲的模型，不能放進只有即時變聲的版本：$($noRvc -join '、')" }
     if ($noRvc) { Write-Host "略過只有語音克隆的聲音：$($noRvc -join '、')" }

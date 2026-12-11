@@ -57,6 +57,8 @@ def _main():
     ap.add_argument("--no-browser", action="store_true")
     args = ap.parse_args()
     os.chdir(ROOT)                      # 設定檔、voices、data 都相對於專案資料夾，從捷徑啟動也不會找錯
+    # 附在包裡的 ffmpeg：引擎和 yt-dlp 會從 PATH 找它，別人的電腦上通常沒有裝
+    os.environ["PATH"] = str(ROOT / "engines" / "ffmpeg") + os.pathsep + os.environ.get("PATH", "")
     from app import desktop
     if not str(ROOT).isascii():
         msg = (f"資料夾路徑有中文或特殊字元：\n{ROOT}\n\n"
