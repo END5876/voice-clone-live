@@ -213,9 +213,10 @@ def create_app(ctrl, hub: EventHub, data_dir: str | Path = "data", host: str | N
     # ---------- 轉換音檔 ----------
     @app.post("/api/convert")
     async def convert(request: Request, name: str = "", start: str = "", end: str = "", uvr: bool = False,
-                      raw: bool = False):
+                      raw: bool = False, voice: str = "", pitch: int | None = None):
         """上傳要轉換的音檔（請求本體就是檔案內容）。只留最近一次的檔案，放在 data/convert。
-        start / end 只取一段（秒或 1:23），uvr 先去掉背景音樂，raw 不變聲。"""
+        start / end 只取一段（秒或 1:23），uvr 先去掉背景音樂，raw 不變聲，
+        voice 用哪個聲音（沒給＝目前的），pitch 音高（沒給＝那個聲音的設定）。"""
         if ctrl.convert_state.get("state") == "running":
             return JSONResponse({"ok": False, "error": "上一個音檔還在轉換，等它做完再試"}, status_code=409)
         work = data_dir / "convert"
@@ -236,7 +237,7 @@ def create_app(ctrl, hub: EventHub, data_dir: str | Path = "data", host: str | N
                 f.write(chunk)
         if size == 0:
             return JSONResponse({"ok": False, "error": "檔案是空的"}, status_code=400)
-        return run(ctrl.convert_file, src, Path(name).name or src.name, start, end, uvr, raw)
+        return run(ctrl.convert_file, src, Path(name).name or src.name, start, end, uvr, raw, voice or None, pitch)
 
     @app.post("/api/convert-url")
     def convert_url(body: dict = Body(...)):
@@ -260,9 +261,14 @@ def create_app(ctrl, hub: EventHub, data_dir: str | Path = "data", host: str | N
 
     @app.post("/api/convert/source")
     def convert_source(body: dict = Body(...)):
-        """從網址新增音效，第二步：{start, end, uvr, raw} 用選好的那段轉換（raw = 不變聲）。"""
+        """從網址新增音效，第二步：{start, end, uvr, raw, voice, pitch} 用選好的那段轉換（raw = 不變聲，
+        voice 沒給＝目前的聲音，pitch 沒給＝那個聲音的設定）。"""
+        try:
+            pitch = None if body.get("pitch") is None else int(body["pitch"])
+        except (TypeError, ValueError):
+            return JSONResponse({"ok": False, "error": "音高要是 −24 到 +24 的整數"}, status_code=400)
         return run(ctrl.convert_source, body.get("start"), body.get("end"), bool(body.get("uvr")),
-                   bool(body.get("raw")))
+                   bool(body.get("raw")), str(body.get("voice") or "") or None, pitch)
 
     @app.post("/api/convert/discard")
     def convert_discard():

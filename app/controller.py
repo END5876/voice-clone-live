@@ -31,6 +31,12 @@ MODES = ("clone", "rvc")
 MODE_NAMES = {"clone": "語音克隆", "rvc": "即時變聲"}
 NO_CLONE = "這個版本只有即時變聲，沒有語音克隆"
 RVC_VOICE_KEYS = {"pitch", "formant", "index_rate"}
+
+
+def clamp_pitch(pitch) -> int | None:
+    """音效的音高夾在 ±24；None（照聲音的設定）照樣回傳 None。"""
+    return None if pitch is None else max(-24, min(24, int(pitch)))
+
 RVC_GLOBAL_KEYS = {"f0method", "threshold", "rms_mix_rate", "block_time"}
 # 說的語言：同時決定 Whisper 辨識語言與 GPT-SoVITS 的 text_lang（zh、ja 在 GPT-SoVITS 裡可以夾英文）
 LANGUAGES = ("zh", "en", "ja", "ko", "yue", "auto")
@@ -728,17 +734,27 @@ class Controller:
         uvr = Path(self.cfg.engines.rvc_dir) / "assets" / "uvr5_weights" / f"{UVR_MODEL}.pth"
         return {"url": ytdl.exe() is not None, "uvr": uvr.is_file()}
 
+    def _convert_voice(self, voice_key: str | None = None):
+        """新增音效要用的聲音：voice_key 有給就用它（兩種模式都行、不用是目前選的），沒給就用目前的聲音。"""
+        if voice_key:
+            v = self.voices.voices.get(voice_key)
+            if v is None:
+                raise ValueError("找不到這個聲音，可能已經刪掉了")
+            if not v.has_rvc:
+                raise ValueError(f"「{v.name}」沒有即時變聲模型，不能用來轉換音效")
+            return v
+        if self.mode != "rvc":
+            raise ValueError("先切到「即時變聲」再轉換音檔")
+        v = self.voices.current
+        if not v or not v.has_rvc:
+            raise ValueError("目前的聲音沒有即時變聲模型，換一個聲音再試")
+        return v
+
     def _convert_opts(self, start, end, uvr: bool, raw: bool = False) -> dict:
-        """新增音效的共用檢查：模式、聲音、片段時間、去背景聲。回傳要給 RVCClient.convert 的選項。
-        raw（不變聲）用不到引擎：不檢查模式與聲音、不去背景聲，只回傳 start / end。"""
+        """新增音效的共用檢查：片段時間、去背景聲。回傳要給 RVCClient.convert 的選項。
+        raw（不變聲）用不到引擎：不去背景聲，只回傳 start / end。"""
         if self.convert_state.get("state") == "running":
             raise ValueError("上一個音檔還在轉換，等它做完再試")
-        if not raw:
-            if self.mode != "rvc":
-                raise ValueError("先切到「即時變聲」再轉換音檔")
-            v = self.voices.current
-            if not v or not v.has_rvc:
-                raise ValueError("目前的聲音沒有即時變聲模型，換一個聲音再試")
         start = parse_time(start, "開始時間")
         end = parse_time(end, "結束時間")
         if start is not None and end is not None and end <= start:
@@ -751,11 +767,12 @@ class Controller:
             return {}
         return {"start": start, "end": end, "uvr": bool(uvr)}
 
-    def convert_file(self, src, name: str = "", start=None, end=None, uvr: bool = False, raw: bool = False):
-        """用目前的聲音（RVC）轉換一整個音檔，做完存成音效板的按鈕。進度放在 snapshot()["convert"]。
+    def convert_file(self, src, name: str = "", start=None, end=None, uvr: bool = False, raw: bool = False,
+                     voice_key: str | None = None, pitch: int | None = None):
+        """用一個聲音（RVC；voice_key，沒給＝目前的；pitch 沒給＝那個聲音的設定）轉換一整個音檔，做完存成音效板的按鈕。進度放在 snapshot()["convert"]。
         start / end（秒或 "1:23"）只取一段；uvr = 先用 UVR5 去掉背景音樂；raw = 不變聲，照原本的聲音存。"""
         opts = self._convert_opts(start, end, uvr, raw)
-        v = self.voices.current
+        v = None if raw else self._convert_voice(voice_key)
         src = Path(src)
         if self._source is not None and self._source != src:
             self._drop_source()                 # 下載好還沒剪的那個不要了
@@ -767,7 +784,7 @@ class Controller:
                               "voice": v.name, "started": time.time(), "stage": "convert", "uvr": bool(uvr)}
         self.log("info", f"開始轉換音檔「{self.convert_state['name']}」，轉換時即時變聲會暫停")
         self.push_state()
-        self._job(self._run_convert, src, v.key, self._convert_seq, None, None, opts)
+        self._job(self._run_convert, src, v.key, self._convert_seq, None, clamp_pitch(pitch), opts)
 
     def convert_url(self, url: str, work):
         """從網址新增音效，第一步：yt-dlp 只下載聲音（自己的執行緒，不卡住換聲音）。
@@ -826,13 +843,15 @@ class Controller:
         p = self._source
         return p if self.convert_state.get("state") == "ready" and p and p.is_file() else None
 
-    def convert_source(self, start=None, end=None, uvr: bool = False, raw: bool = False):
-        """從網址新增音效，第二步：用介面上選的那一段（＋選用的去背景聲）轉換，存進音效板。raw = 不變聲。"""
+    def convert_source(self, start=None, end=None, uvr: bool = False, raw: bool = False,
+                       voice_key: str | None = None, pitch: int | None = None):
+        """從網址新增音效，第二步：用介面上選的那一段（＋選用的去背景聲）轉換，存進音效板。
+        raw = 不變聲；voice_key = 用哪個聲音（沒給＝目前的）；pitch = 音高（沒給＝那個聲音的設定）。"""
         src = self.source_path()
         if src is None:
             raise ValueError("下載的檔案不見了，重新貼一次網址")
         opts = self._convert_opts(start, end, uvr, raw)
-        v = self.voices.current
+        v = None if raw else self._convert_voice(voice_key)
         st = self.convert_state
         self._source = None
         if raw:
@@ -842,7 +861,7 @@ class Controller:
                               "started": time.time(), "stage": "convert", "uvr": bool(uvr), "title": True}
         self.log("info", f"開始轉換「{st['name']}」，轉換時即時變聲會暫停")
         self.push_state()
-        self._job(self._run_convert, src, v.key, st["id"], None, None, opts)
+        self._job(self._run_convert, src, v.key, st["id"], None, clamp_pitch(pitch), opts)
 
     def _start_raw_sound(self, src: Path, st: dict, opts: dict):
         """新增不變聲的音效：只解碼、剪片段，不用變聲引擎，所以不排進 _jobs（免得等引擎啟動）。"""
@@ -916,7 +935,7 @@ class Controller:
             v = self.voices.voices.get(old)
             if v is None or not v.has_rvc:
                 raise ValueError(f"當初用的聲音「{d.get('voice') or old}」已經不在了，選一個別的聲音重新轉換")
-        pitch = max(-24, min(24, int(pitch)))
+        pitch = clamp_pitch(pitch)
         changed = v.key != old
         self._convert_seq += 1
         self.convert_state = {"state": "running", "id": self._convert_seq, "name": d["name"], "voice": v.name,

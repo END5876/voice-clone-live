@@ -171,6 +171,30 @@ def test_web_convert_url(voice_dir, tmp_path, tts_url, rvc_port, monkeypatch, fa
     assert st["convert"]["state"] == "done" and st["sounds"][-1]["name"] == "歌"
     assert abs(st["sounds"][-1]["seconds"] - 1.0) < 0.05 and len(fake_rvc.uvr_calls) == n + 2
 
+    # 選別的聲音：不用是目前選的，語音克隆模式也行；做完目前的聲音不變
+    assert client.post("/api/convert", params={"name": "a.wav", "voice": "carol", "pitch": 7}, content=wav).json()["ok"]
+    assert ctrl.wait_idle(20)
+    d = ctrl.snapshot()["sounds"][-1]
+    assert (d["voice"], d["voice_key"], d["pitch"]) == ("Carol", "carol", 7)
+    assert ctrl.voices.voices["carol"].rvc["pitch"] == 0, "不能動到聲音本身的音高"
+    assert not fake_rvc.Pipeline.last_args["index"], "要用 carol 的模型（沒有索引）"
+    assert ctrl.voices.current_key == "bob" and ctrl.rvc.loaded_key == "bob", "做完要換回目前的聲音"
+    ctrl.set_mode("clone")
+    assert ctrl.wait_idle()
+    download()
+    for key, word in (("nope", "找不到"), ("alice", "沒有即時變聲模型")):
+        r = client.post("/api/convert/source", json={"voice": key})
+        assert r.status_code == 400 and word in r.json()["error"], r.text
+    r = client.post("/api/convert/source", json={"voice": "carol", "pitch": "abc"})
+    assert r.status_code == 400 and "音高" in r.json()["error"]
+    assert ctrl.snapshot()["convert"]["state"] == "ready", "選錯聲音時下載好的還留著"
+    assert client.post("/api/convert/source", json={"voice": "carol", "pitch": -30}).json()["ok"]
+    assert ctrl.wait_idle(20) and ctrl.snapshot()["convert"]["state"] == "done"
+    assert ctrl.snapshot()["sounds"][-1]["pitch"] == -24, "超過範圍要夾到 ±24"
+    assert ctrl.snapshot()["sounds"][-1]["voice_key"] == "carol" and ctrl.mode == "clone"
+    ctrl.set_mode("rvc")
+    assert ctrl.wait_idle()
+
     # 下載失敗：狀態變失敗、原因看得懂
     assert client.post("/api/convert-url", json={"url": "https://private/x"}).json()["ok"]
     assert wait_for(lambda: ctrl.convert_state.get("state") == "fail", 10)
