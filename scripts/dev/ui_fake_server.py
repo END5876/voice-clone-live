@@ -36,6 +36,7 @@ class SilentPlayer:
     """播放器替身：側音開關、裝置記得住，其他一律什麼都不做（不會出聲）。"""
     output_sr = 48000
     output_choice = "auto"
+    auto_level = True                     # 「自動平衡音量」開關（snapshot 要送給網頁，不能被 __getattr__ 變成函式）
 
     def __init__(self):
         self.monitor, self.monitor_device, self.monitor_volume, self.main_volume = None, "default", 0.6, 1.0

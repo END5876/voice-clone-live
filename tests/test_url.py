@@ -265,3 +265,121 @@ def test_raw_sound_keeps_original_audio(voice_dir, tmp_path, tts_url, rvc_port, 
     assert ctrl.wait_idle(20)
     d = ctrl.sounds.get(d["id"])
     assert "raw" not in d and d["voice_key"] == "bob" and d["pitch"] == 3 and ctrl.convert_state["state"] == "done"
+
+
+def test_draft_multi_voice(voice_dir, tmp_path, tts_url, rvc_port, monkeypatch, fake_tool):
+    """新增音效的草稿：一次轉好幾個聲音、先試聽再加入；剪片段和去背景聲只做一次；之後再加版本、重轉某個版本。"""
+    from fastapi.testclient import TestClient
+
+    from app.web import EventHub, create_app
+
+    ctrl, player, events = make_ctrl(voice_dir, tmp_path, tts_url, rvc_port, default="bob")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(ctrl, "tool_status", lambda: {"url": True, "uvr": True})
+    client = TestClient(create_app(ctrl, EventHub(), data_dir="data"))
+    wav = _wav16k(tmp_path / "s.wav", 2.0).read_bytes()
+    draft_dir = tmp_path / "sounds" / "_draft"
+
+    def upload(name="歌.wav"):
+        r = client.post("/api/convert/upload", params={"name": name}, content=wav)
+        assert r.json()["ok"], r.text
+        assert ctrl.snapshot()["convert"]["state"] == "ready"
+
+    def convert(items, **prep):
+        r = client.post("/api/draft", json={**prep, "items": items})
+        assert r.json()["ok"], r.text
+        assert wait_for(lambda: not ctrl.snapshot()["draft"]["busy"], 30) and ctrl.wait_idle(20)
+        return ctrl.snapshot()["draft"]
+
+    r = client.post("/api/draft", json={"items": [{"voice": ""}]})
+    assert r.status_code == 400 and "重新選" in r.json()["error"]
+
+    # 只有原聲、不去背景聲：不用啟動引擎
+    upload("鈴聲.wav")
+    assert client.get("/api/convert/source").status_code == 200, "上傳的也拿得到，給介面畫波形"
+    d = convert([{"voice": ""}], start="0.5", end="1.2")
+    assert [it["state"] for it in d["items"]] == ["done"] and abs(d["items"][0]["seconds"] - 0.7) < 0.02
+    assert not ctrl.rvc.connected and ctrl.snapshot()["sounds"] == [], "還沒按加入不能進音效板"
+    assert client.get("/api/convert/source").status_code == 200, "開始轉換後還能回去改片段"
+    assert client.post("/api/draft/commit", json={}).json()["ok"]
+    s = ctrl.snapshot()["sounds"][0]
+    assert s["name"] == "鈴聲" and s["raw"] and len(s["versions"]) == 1 and not draft_dir.exists()
+
+    # 三個聲音一次轉：去背景聲只做一次；音高沒給＝那個聲音的設定
+    upload()
+    n = len(fake_rvc.uvr_calls)
+    items = [{"voice": "bob", "pitch": 3}, {"voice": "carol"}, {"voice": ""}]
+    d = convert(items, start="0:00.5", end="1.5", uvr=True)
+    assert [(it["voice_key"], it["pitch"], it["state"]) for it in d["items"]] == [
+        ("bob", 3, "done"), ("carol", 0, "done"), ("", None, "done")], d
+    assert len(fake_rvc.uvr_calls) == n + 1 and d["uvr"] and d["start"] == 0.5
+    r = client.get(f"/api/draft/{d['items'][0]['n']}/file")
+    assert r.status_code == 200 and r.content[:4] == b"RIFF"
+    assert client.get("/api/draft/99/file").status_code == 404
+    assert ctrl.voices.current_key == "bob"
+
+    # 改 bob 的音高、不要 carol：只有 bob 重轉，原聲照樣留著，不再去背景聲
+    first = {it["voice_key"]: it["n"] for it in d["items"]}
+    d = convert([{"voice": "bob", "pitch": 5}, {"voice": ""}], start="0:00.5", end="1.5", uvr=True)
+    got = {it["voice_key"]: it["n"] for it in d["items"]}
+    assert got[""] == first[""] and got["bob"] != first["bob"] and len(fake_rvc.uvr_calls) == n + 1
+    assert fake_rvc.Pipeline.last_args["pitch"] == 5
+
+    for bad, word in (({"voice": "alice"}, "沒有即時變聲模型"), ({"voice": "nope"}, "找不到"),
+                      ({"voice": "bob", "pitch": "x"}, "音高")):
+        r = client.post("/api/draft", json={"start": "0:00.5", "end": "1.5", "uvr": True, "items": [bad]})
+        assert r.status_code == 400 and word in r.json()["error"], r.text
+    r = client.post("/api/draft", json={"items": []})
+    assert r.status_code == 400
+
+    # 加入：只要勾的；原始音檔留剪好、去過背景聲的那段
+    r = client.post("/api/draft/commit", json={"keep": [got["bob"]]})
+    assert r.json()["ok"] and r.json()["count"] == 1
+    s = ctrl.snapshot()["sounds"][1]
+    assert s["name"] == "歌" and s["voice_key"] == "bob" and s["pitch"] == 5 and len(s["versions"]) == 1
+    sr, x = _read_wav(ctrl.sounds.src_path(s["id"]))
+    assert abs(len(x) / sr - 1.0) < 0.05 and ctrl.snapshot()["draft"] is None
+    r = client.post("/api/draft/commit", json={})
+    assert r.status_code == 400 and "重新新增" in r.json()["error"]
+
+    # 既有的音效加聲音版本：不再剪、不再去背景聲；加好的變成現在選的
+    sid = s["id"]
+    assert client.post(f"/api/sounds/{sid}/draft", json={}).json()["ok"]
+    d = convert([{"voice": "carol", "pitch": -4}, {"voice": ""}])
+    assert d["target"] == sid and len(fake_rvc.uvr_calls) == n + 1
+    assert all(abs(it["seconds"] - 1.0) < 0.05 for it in d["items"])
+    assert client.post("/api/draft/commit", json={}).json()["added"]
+    s = ctrl.snapshot()["sounds"][1]
+    assert [v["voice_key"] for v in s["versions"]] == ["bob", "carol", ""] and s["voice_key"] == "carol"
+
+    # 重轉某個版本：原本的先放進去（可以先聽）、音高一樣的不重轉；按加入換掉那個版本
+    assert client.post(f"/api/sounds/{sid}/draft", json={"vid": ""}).json()["ok"]
+    d = ctrl.snapshot()["draft"]
+    assert d["replace"] == "" and d["items"][0]["state"] == "done" and d["items"][0]["pitch"] == 5
+    d = convert([{"voice": "bob", "pitch": -2}])
+    assert client.post("/api/draft/commit", json={}).json()["replace"]
+    s = ctrl.snapshot()["sounds"][1]
+    assert s["versions"][0]["pitch"] == -2 and len(s["versions"]) == 3 and s["voice_key"] == "carol"
+
+    # 選版本、下載指定版本、刪除與復原
+    vid = s["versions"][2]["vid"]
+    assert client.post(f"/api/sounds/{sid}/version", json={"vid": vid}).json()["ok"]
+    assert ctrl.snapshot()["sounds"][1]["raw"]
+    r = client.get(f"/api/sounds/{sid}/file", params={"vid": "", "download": "true"})
+    assert r.status_code == 200 and "attachment" in r.headers["content-disposition"]
+    assert client.post(f"/api/sounds/{sid}/play").json()["ok"] and ctrl.fx_playing == sid
+    assert client.post(f"/api/sounds/{sid}/version/delete", json={"vid": vid}).json()["ok"]
+    assert ctrl.fx_playing is None, "刪掉正在播的版本要停"
+    assert len(ctrl.snapshot()["sounds"][1]["versions"]) == 2
+    assert client.post(f"/api/sounds/{sid}/version/restore", json={"vid": vid}).json()["ok"]
+    assert len(ctrl.snapshot()["sounds"][1]["versions"]) == 3
+    assert client.post(f"/api/sounds/{sid}/version", json={"vid": "zzz"}).status_code == 404
+
+    # 沒留原始音檔的舊音效不能加版本；不要了＝草稿整個刪掉
+    old = ctrl.sounds.add(_wav16k(tmp_path / "o.wav", 1.0), "舊的")
+    r = client.post(f"/api/sounds/{old['id']}/draft", json={})
+    assert r.status_code == 400 and "原始音檔" in r.json()["error"]
+    assert client.post(f"/api/sounds/{sid}/draft", json={}).json()["ok"] and draft_dir.is_dir()
+    assert client.post("/api/convert/discard").json()["ok"]
+    assert ctrl.snapshot()["draft"] is None and not draft_dir.exists()
+    assert ctrl.voices.current_key == "bob"

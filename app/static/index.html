@@ -226,24 +226,33 @@ dialog .row{display:flex;justify-content:flex-end;gap:8px}
 
 /* ---------- 音效板 ---------- */
 .pads{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));grid-auto-flow:dense;gap:8px}
-.pad-wrap{position:relative}
+/* 一顆音效：外框是底色，按名字＝播到 Discord，耳機＝只有自己聽；有好幾個聲音版本時下面一排小籤 */
+.pad-wrap{position:relative;border-radius:var(--r-md);background:var(--surface);transition:background .15s}
+.pad-wrap:has(.pad:hover){background:var(--surface-hover)}
+.pad-wrap:has(.pad[aria-pressed=true]){background:var(--accent-tint)}
 .pad{width:100%;min-height:64px;display:grid;align-content:center;gap:2px;padding:10px 78px 10px 14px;border:0;border-radius:var(--r-md);
-  background:var(--surface);color:var(--text);text-align:left;transition:background .15s,transform .06s}
-.pad:hover{background:var(--surface-hover)}
+  background:transparent;color:var(--text);text-align:left;transition:transform .06s}
 .pad:active{transform:scale(.97)}
-.pad[aria-pressed=true]{background:var(--accent-tint);color:var(--accent)}
+.pad[aria-pressed=true]{color:var(--accent)}
 .pad .nm{font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pad .sub{display:flex;justify-content:space-between;gap:8px;font-size:12.5px;color:var(--text-3)}
 .pad .sub span:first-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pad[aria-pressed=true] .sub{color:inherit}
-.pad-wrap .row-more,.pad-wrap .pad-open{top:14px}
-/* 點開音效：時間軸佔滿一整列，後面的按鈕（dense）照樣補滿上一列 */
-.pad-open{position:absolute;right:40px;width:36px;height:36px;border:0;border-radius:var(--r-sm);background:transparent;color:var(--text-2);display:grid;place-items:center}
-.pad-open:hover{background:color-mix(in srgb,var(--text) 8%,transparent)}
-.pad-open svg{transition:transform .2s}
-.pad-open[aria-expanded=true]{color:var(--accent)}
-.pad-open[aria-expanded=true] svg{transform:rotate(180deg)}
-@media (pointer:coarse){.pad-wrap .row-more,.pad-wrap .pad-open{top:10px;height:44px}}
+.pad-wrap .row-more,.pad-wrap .pad-listen{top:14px}
+.pad-listen{position:absolute;right:40px;width:36px;height:36px;border:0;border-radius:var(--r-sm);background:transparent;color:var(--text-2);display:grid;place-items:center}
+.pad-listen svg{width:19px;height:19px}
+.pad-listen:hover{background:color-mix(in srgb,var(--text) 8%,transparent)}
+.pad-listen[aria-pressed=true]{color:var(--accent);background:color-mix(in srgb,var(--accent) 16%,transparent)}
+@media (pointer:coarse){.pad-wrap .row-more,.pad-wrap .pad-listen{top:10px;height:44px}}
+.vers{display:flex;flex-wrap:wrap;gap:6px;padding:0 12px 12px}
+.ver{min-height:28px;padding:0 11px;border:0;border-radius:999px;background:var(--chip-bg);color:var(--text-2);font-size:12.5px;white-space:nowrap}
+.ver:hover{background:color-mix(in srgb,var(--text) 14%,var(--chip-bg))}
+.ver small{font-size:12px;margin-left:3px;opacity:.85}
+.ver[aria-pressed=true]{background:var(--paper);color:var(--accent);font-weight:600;box-shadow:inset 0 0 0 1.5px var(--accent)}
+.ver-add{background:none;color:var(--accent);padding:0 9px;font-size:15px}
+.ver-add:hover{background:color-mix(in srgb,var(--text) 8%,transparent)}
+@media (pointer:coarse){.ver{min-height:36px}}
+/* 時間軸（「⋯」→ 時間軸）：佔滿一整列，後面的按鈕（dense）照樣補滿上一列 */
 .fx-panel{grid-column:1/-1;background:var(--surface);border-radius:var(--r-md);padding:10px 14px 10px 8px;display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;column-gap:8px}
 .fx-panel .nm{grid-column:2;font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .fx-panel .t{font-size:13.5px;color:var(--text-3);white-space:nowrap}
@@ -251,6 +260,45 @@ dialog .row{display:flex;justify-content:flex-end;gap:8px}
 .fx-panel .icon-btn{grid-column:1;grid-row:1/3;width:44px;height:44px;color:var(--accent)}
 .fx-panel input{grid-column:2/-1;min-height:28px;margin:0}
 .pad-wrap:hover .row-more{opacity:1}
+/* 新增音效的步驟列：每一步的結果常駐，點了跳回 */
+.add-steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;background:var(--card);border-radius:var(--r-md);padding:4px}
+.add-steps button{min-height:48px;min-width:0;border:0;background:none;border-radius:var(--r-sm);padding:4px 8px;text-align:left;display:grid;align-content:center}
+.add-steps b{font-size:12px;font-weight:600;color:var(--text-3)}
+.add-steps span{font-size:13px;color:var(--text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.add-steps button:not(:disabled):hover{background:var(--surface-hover)}
+.add-steps button:disabled{cursor:default}
+.add-steps button:disabled span{color:var(--text-3)}
+.add-steps [aria-current=step]{background:var(--surface);box-shadow:var(--shadow-sm)}
+.add-steps [aria-current=step] b{color:var(--accent)}
+@media (max-width:520px){.add-steps span{display:none}}
+/* 第 3 步（要哪些聲音）與第 4 步（試聽）的列 */
+.vlist{display:grid;gap:6px;max-height:min(46vh,420px);overflow:auto}
+.vrow{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:10px;min-height:52px;padding:4px 8px 4px 4px;border-radius:var(--r-md);background:var(--card);cursor:pointer}
+.vrow.dup{cursor:default}
+.vrow.rrow{grid-template-columns:auto minmax(0,1fr) auto minmax(88px,auto);cursor:default}
+.vrow .nm{font-weight:600;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vrow .nm small{display:block;font-weight:400;font-size:12.5px;color:var(--text-3);overflow:hidden;text-overflow:ellipsis}
+.vrow .nm small.err-txt{display:flex;gap:6px;align-items:flex-start;white-space:normal;color:var(--danger)}
+.vrow .nm small.err-txt .ic{width:16px;height:16px;font-size:11px;margin-top:1px}
+.vrow.off .nm{color:var(--text-3)}
+.chk{width:44px;height:44px;border:0;background:none;display:grid;place-items:center;padding:0;justify-self:end}
+.chk i{width:22px;height:22px;border-radius:6px;border:2px solid var(--line);display:grid;place-items:center}
+.chk[aria-checked=true] i{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.chk[aria-checked=true] i::after{content:"";width:10px;height:6px;border:solid currentColor;border-width:0 0 2.5px 2.5px;transform:translateY(-1px) rotate(-45deg)}
+.chk:disabled{opacity:.4;cursor:not-allowed}
+.stepper{display:flex;align-items:center;background:var(--surface);border-radius:var(--r-sm)}
+.stepper button{width:36px;height:36px;border:0;background:none;color:var(--text-2);font-size:18px;border-radius:var(--r-sm)}
+.stepper button:hover:not(:disabled){background:var(--surface-hover)}
+.stepper button:disabled{opacity:.4;cursor:not-allowed}
+.stepper output{min-width:46px;text-align:center;font-weight:600}
+.stepper output small{font-weight:400;font-size:11px;color:var(--text-3);margin-left:1px}
+@media (pointer:coarse){.stepper button{width:44px;height:44px}}
+.rrow .st{display:grid;gap:4px;justify-items:end;font-size:12.5px;color:var(--text-3);text-align:right}
+.rrow .st .cv-bar{width:72px}
+.rrow .redo{margin:0;min-height:40px;font-size:13.5px;white-space:nowrap;justify-self:end}
+.rrow .icon-btn[aria-pressed=true]{color:var(--accent);background:var(--accent-tint)}
+.rrow .icon-btn:disabled{opacity:.4;cursor:default;background:none}
+.add-sum{display:flex;justify-content:space-between;gap:12px;font-size:13px;color:var(--text-2);padding:0 2px}
 /* 存成音檔：產生的音檔，新的在上面 */
 .out-seg{width:min(280px,100%)}
 .takes{display:flex;flex-direction:column;gap:2px}
@@ -278,7 +326,7 @@ dialog .row{display:flex;justify-content:flex-end;gap:8px}
 @media (prefers-reduced-motion:reduce){.cv-bar i{animation:none;width:100%;opacity:.5}}
 .cv-bar.det i{animation:none;width:var(--p,0%);transition:width .4s}
 #cv-err{margin:12px 0 0}
-/* 新增音效：第 1 步來源（網址／音檔），第 2 步裁剪（波形、試聽、去背景音樂） */
+/* 新增音效：1 來源（網址／音檔）、2 片段（波形、試聽、去背景音樂）、3 聲音、4 試聽 */
 #add-dlg{width:min(680px,calc(100vw - 28px))}
 #add-dlg form{display:grid;gap:14px}
 #add-dlg h3,#add-dlg p{margin:0}
@@ -661,8 +709,8 @@ ul.su-tips{margin:0;padding-left:20px;color:var(--text-2);display:grid;gap:4px}
         <div class="note" id="cv-note"></div>
       </div>
       <div class="cv" id="cv-ready" hidden>
-        <div class="cv-file"><span class="nm" id="cv-ready-name"></span><span class="t">下載好了</span></div>
-        <div class="tr-ctl"><button class="btn btn-primary" id="cv-ready-go">選要哪一段</button><button class="btn-text" id="cv-ready-drop">不要了</button></div>
+        <div class="cv-file"><span class="nm" id="cv-ready-name"></span><span class="t" id="cv-ready-t">還沒加入</span></div>
+        <div class="tr-ctl"><button class="btn btn-primary" id="cv-ready-go">繼續</button><button class="btn-text" id="cv-ready-drop">不要了</button></div>
       </div>
       <p class="err-line" id="cv-err" hidden><span class="ic" aria-hidden="true">!</span><span id="cv-err-text"></span></p>
       <input type="file" id="cv-file" accept="audio/*,video/*,.wav,.mp3,.m4a,.flac,.ogg,.opus,.aac,.mp4,.webm" hidden>
@@ -829,30 +877,20 @@ ul.su-tips{margin:0;padding-left:20px;color:var(--text-2);display:grid;gap:4px}
   <button role="menuitem" data-act="vrename">重新命名</button>
   <button role="menuitem" data-act="export">匯出</button>
   <button role="menuitem" class="danger" data-act="delete">刪除</button>
-  <button role="menuitem" data-for="sound" data-act="listen">試聽</button>
+  <button role="menuitem" data-for="sound" data-act="addver">加一個聲音版本</button>
+  <button role="menuitem" data-for="sound" data-act="redo">重轉這個版本</button>
+  <button role="menuitem" data-for="sound" data-act="timeline">時間軸</button>
   <button role="menuitem" data-for="sound" data-act="download">下載</button>
-  <button role="menuitem" data-for="sound" data-act="pitch">換聲音／音高</button>
   <button role="menuitem" data-for="sound" data-act="rename">重新命名</button>
+  <button role="menuitem" data-for="sound" class="danger" data-act="vdelete">刪除這個版本</button>
   <button role="menuitem" data-for="sound" class="danger" data-act="sdelete">刪除</button>
   <button role="menuitem" data-for="take" data-act="tosound">加入音效板</button>
   <button role="menuitem" data-for="take" class="danger" data-act="tdelete">刪除</button>
 </div>
-<dialog id="pitch-dlg">
-  <form method="dialog">
-    <h3 id="pitch-title">換聲音／音高</h3>
-    <div class="field" style="margin:12px 0 14px"><div class="hd"><label for="pitch-voice">聲音</label></div>
-      <select id="pitch-voice"></select>
-    </div>
-    <div class="field" style="margin-bottom:18px"><div class="hd"><label for="pitch-range">音高</label><output id="pitch-out"></output></div>
-      <input id="pitch-range" type="range" min="-24" max="24" step="1">
-      <div class="note" id="pitch-note"></div>
-    </div>
-    <div class="row"><button class="btn" value="cancel" formnovalidate>取消</button><button class="btn btn-primary" value="ok" id="pitch-ok">重新轉換</button></div>
-  </form>
-</dialog>
 <dialog id="add-dlg">
   <form method="dialog" novalidate>
     <h3 id="add-h">新增音效</h3>
+    <nav class="add-steps" id="add-steps" aria-label="步驟"></nav>
     <div class="add-step" id="add-step1">
       <div class="seg" id="add-src" role="group" aria-label="來源">
         <button type="button" data-v="file" aria-pressed="true">音檔</button><button type="button" data-v="url" aria-pressed="false">網址</button>
@@ -884,24 +922,21 @@ ul.su-tips{margin:0;padding-left:20px;color:var(--text-2);display:grid;gap:4px}
         <label>開始<input class="tin" id="add-start" autocomplete="off" inputmode="decimal"></label>
         <label>結束<input class="tin" id="add-end" autocomplete="off" inputmode="decimal"></label>
       </div>
-      <div>
-        <div class="seg" id="add-mode" role="group" aria-label="要不要變聲">
-          <button type="button" data-v="voice" aria-pressed="true">變聲</button><button type="button" data-v="raw" aria-pressed="false">不變聲</button>
-        </div>
-        <div class="field" id="add-voice-row" style="margin:12px 0 0"><div class="hd"><label for="add-voice">聲音</label></div>
-          <select id="add-voice"></select>
-          <div class="hd" style="margin-top:12px"><label for="add-pitch">音高</label><output id="add-pitch-out"></output></div>
-          <input id="add-pitch" type="range" min="-24" max="24" step="1">
-        </div>
-        <div class="note" id="add-mode-note" style="margin-top:6px"></div>
-      </div>
       <div class="switch" id="add-uvr-row"><span id="l-uvr">去掉背景音樂</span>
         <button type="button" class="toggle" id="add-uvr" role="switch" aria-checked="false" aria-labelledby="l-uvr"></button>
         <div class="note" id="add-uvr-note"></div>
       </div>
     </div>
+    <div class="add-step" id="add-step3" hidden>
+      <div class="vlist" id="add-vlist" aria-label="要哪些聲音"></div>
+      <div class="add-sum"><span id="add-vsum"></span><span id="add-vest"></span></div>
+    </div>
+    <div class="add-step" id="add-step4" hidden>
+      <div class="vlist" id="add-rlist" aria-label="轉好的聲音版本"></div>
+      <div class="add-sum"><span id="add-rsum"></span></div>
+    </div>
     <p class="err-line" id="add-err" hidden><span class="ic" aria-hidden="true">!</span><span id="add-err-text"></span></p>
-    <div class="row"><button type="button" class="btn-text sp" id="add-back" hidden>換一個</button><button type="button" class="btn" id="add-cancel">取消</button><button class="btn btn-primary" value="ok" id="add-ok">下載</button></div>
+    <div class="row"><button type="button" class="btn-text sp" id="add-back" hidden>上一步</button><button type="button" class="btn" id="add-cancel">取消</button><button class="btn btn-primary" value="ok" id="add-ok">下載</button></div>
   </form>
   <audio id="tr-audio" preload="auto" hidden></audio>
 </dialog>
@@ -1484,34 +1519,51 @@ const fmtSec = s => { s = Math.max(1, Math.round(s || 0)); return s >= 60 ? `${M
 const PAUSE_SVG = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="7" y="6" width="3.5" height="12" rx="1"/><rect x="13.5" y="6" width="3.5" height="12" rx="1"/></svg>';
 const fxPanel = $("#fx-panel"), fxRange = $("#fx-range");
 const FX = {id:null, pos:0, drag:false, was:false, keep:false, timer:0};   // 點開的音效、播放位置（秒）
+const HEAD_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1v-6h3zM3 19a2 2 0 0 0 2 2h1v-6H3z"/></svg>';
+// 版本的名字：原聲，或「聲音 音高」（小籤上音高 0 不寫）
+const verText = (v, chip) => v.raw ? "原聲" : esc(v.voice || "?") + (v.pitch != null && (v.pitch || !chip) ? (chip ? `<small>${signed(v.pitch)}</small>` : " " + signed(v.pitch)) : "");
 function renderSounds(){
-  const list = S.sounds || [], c = S.convert || {}, st = c.state || "";
+  const list = S.sounds || [], c = S.convert || {}, st = c.state || "", dr = S.draft;
   if(FX.id && !list.some(d => d.id === FX.id)) FX.id = null;   // 點開的那個被刪了
-  const html = list.map(d => `<div class="pad-wrap"><button class="pad" data-id="${esc(d.id)}" aria-pressed="${S.fx_playing === d.id}"
-      title="${S.fx_playing === d.id ? "再按一次停止" : "播到 Discord"}"><span class="nm">${esc(d.name)}</span>
-      <span class="sub"><span>${d.raw ? "不變聲" : esc(d.voice)}${d.pitch != null ? " " + signed(d.pitch) : ""}</span><span>${fmtSec(d.seconds)}</span></span></button>
-    <button class="pad-open" data-id="${esc(d.id)}" aria-expanded="${FX.id === d.id}" aria-label="${esc(d.name)}的時間軸" title="時間軸">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+  const lid = listenAudio?.dataset.id;
+  const html = list.map(d => {
+    const on = S.fx_playing === d.id, li = lid === "s" + d.id, vs = d.versions || [];
+    return `<div class="pad-wrap" data-id="${esc(d.id)}"><button class="pad" data-id="${esc(d.id)}" aria-pressed="${on}"
+      title="${on ? "再按一次停止" : "播到 Discord"}"><span class="nm">${esc(d.name)}</span>
+      <span class="sub"><span>${verText(d)}</span><span>${fmtSec(d.seconds)}</span></span></button>
+    <button class="pad-listen" data-id="${esc(d.id)}" aria-pressed="${li}" aria-label="${li ? "停止試聽" : "試聽"}${esc(d.name)}" title="${li ? "停止試聽" : "試聽（只有你聽得到）"}">${li ? STOP_SVG : HEAD_SVG}</button>
     <button class="row-more" data-kind="sound" data-key="${esc(d.id)}" data-name="${esc(d.name)}" aria-haspopup="menu" aria-expanded="false" aria-label="${esc(d.name)}的更多動作">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button></div>`).join("");
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button>
+    ${vs.length > 1 ? `<div class="vers" role="group" aria-label="${esc(d.name)}的聲音版本">${vs.map(v =>
+      `<button class="ver" data-id="${esc(d.id)}" data-vid="${esc(v.vid)}" aria-pressed="${v.vid === d.cur}" title="換成這個版本">${verText(v, true)}</button>`).join("")}<button
+      class="ver ver-add" data-id="${esc(d.id)}" title="用同一段再轉一個聲音" aria-label="${esc(d.name)}加一個聲音版本">＋</button></div>` : ""}</div>`;
+  }).join("");
   const pads = $("#pads");
   if(pads.dataset.html !== html && !menuFor && !FX.drag){   // 選單開著、時間軸拖到一半時不要重建
     const a = document.activeElement, focus = pads.contains(a) ? a : null;
     pads.innerHTML = html; pads.dataset.html = html;
-    const wrap = FX.id && pads.querySelector(`.pad-open[data-id="${CSS.escape(FX.id)}"]`)?.parentElement;
+    const wrap = FX.id && pads.querySelector(`.pad-wrap[data-id="${CSS.escape(FX.id)}"]`);
     if(wrap) wrap.after(fxPanel);
     if(focus) (pads.contains(focus) ? focus      // 重建後把鍵盤焦點放回原本的按鈕
-      : pads.querySelector(`.${focus.classList[0]}[data-${focus.dataset.id ? "id" : "key"}="${CSS.escape(focus.dataset.id || focus.dataset.key || "")}"]`))?.focus({preventScroll:true});
+      : pads.querySelector(`.${focus.classList[0]}[data-${focus.dataset.vid != null ? "vid" : focus.dataset.id ? "id" : "key"}="${CSS.escape(focus.dataset.vid ?? focus.dataset.id ?? focus.dataset.key ?? "")}"]`))?.focus({preventScroll:true});
   }
+  if(S.fx_playing && S.fx_playing !== fxSeen){ fxSeen = S.fx_playing; stopOthers("fx"); }
+  else if(!S.fx_playing) fxSeen = null;
   fxUI();
-  $("#pads-empty").hidden = list.length > 0 || st === "running" || st === "ready";
+  $("#pads-empty").hidden = list.length > 0 || st === "running" || st === "ready" || !!dr;
   $("#fx-hint").textContent = S.fx_playing ? "Esc 停止" : "";
   $("#cv-run").hidden = st !== "running";
-  $("#cv-err").hidden = st !== "fail";
+  $("#cv-err").hidden = st !== "fail" || addDlg.open;
   $("#cv-err-text").textContent = c.text || "";
   $("#cv-pick").disabled = $("#cv-pick-empty").disabled = st === "running" && c.stage !== "download";
-  $("#cv-ready").hidden = st !== "ready";
-  $("#cv-ready-name").textContent = st === "ready" ? c.name || "" : "";
+  // 關掉對話框時還沒加入的（下載好的、轉到一半的）：在音效板上留一條，點「繼續」回去
+  const resume = !addDlg.open && (!!dr || st === "ready");
+  $("#cv-ready").hidden = !resume;
+  if(resume){
+    const n = dr ? dr.items.length : 0, done = dr ? dr.items.filter(i => i.state === "done").length : 0;
+    $("#cv-ready-name").textContent = dr ? (dr.target ? `${dr.name}（聲音版本）` : dr.name) : c.name || "";
+    $("#cv-ready-t").textContent = !dr && c.title ? "下載好了" : dr?.busy ? `轉換中 ${done}/${n}` : "還沒加入";
+  }
   clearInterval(cvTimer);
   if(st === "running"){
     const dl = c.stage === "download", pct = dl && c.progress != null ? Math.round(c.progress) : null;
@@ -1523,7 +1575,7 @@ function renderSounds(){
     const tick = () => { $("#cv-elapsed").textContent = Math.max(0, Math.round(Date.now() / 1000 - c.started)); };
     tick(); cvTimer = setInterval(tick, 1000);
   }
-  if($("#add-dlg").open) addUI();
+  if(addDlg.open) addUI();
   if(!cvInit){ cvInit = true; cvSeen = c.id ?? null; }
   if(st === "done" && c.id !== cvSeen){
     cvSeen = c.id;
@@ -1611,18 +1663,32 @@ fxRange.addEventListener("change", () => fxSeek(+fxRange.value));
 ["pointerup", "pointercancel", "lostpointercapture"].forEach(t => fxRange.addEventListener(t, () =>
   setTimeout(() => { if(FX.drag){ FX.drag = false; renderSounds(); } })));   // 等 change 先跑
 
+const soundOf = id => (S.sounds || []).find(x => x.id === id);
 $("#pads").onclick = e => {
   const m = e.target.closest(".row-more"); if(m){ openMenu(m); return; }
-  const o = e.target.closest(".pad-open");
-  if(o){ FX.id = FX.id === o.dataset.id ? null : o.dataset.id; FX.pos = 0; FX.was = FX.keep = false; renderSounds(); return; }
+  const l = e.target.closest(".pad-listen");
+  if(l){ const d = soundOf(l.dataset.id); if(d) listen("s" + d.id, `/api/sounds/${d.id}/file?${new URLSearchParams({vid:d.cur ?? "", r:Date.now()})}`); return; }
+  const v = e.target.closest(".ver");
+  if(v){
+    if(v.classList.contains("ver-add")) addVersion(v.dataset.id);
+    else if(v.getAttribute("aria-pressed") !== "true"){
+      if(listenAudio?.dataset.id === "s" + v.dataset.id) listen(listenAudio.dataset.id);
+      api(`/api/sounds/${v.dataset.id}/version`, {vid:v.dataset.vid});
+    }
+    return;
+  }
   const b = e.target.closest(".pad"); if(b) api(`/api/sounds/${b.dataset.id}/play`);
 };
-// 「新增音效」對話框：第 1 步選來源（網址用 yt-dlp 只下載聲音；音檔直接在瀏覽器讀），
-// 第 2 步看波形裁剪、試聽（只有聲音，不顯示影片），選好再加入（可以先去掉背景音樂）
+function toggleTimeline(id){ FX.id = FX.id === id ? null : id; FX.pos = 0; FX.was = FX.keep = false; renderSounds(); }
+// 「新增音效」對話框，四步：1 來源（網址用 yt-dlp 只下載聲音；音檔一邊上傳一邊在瀏覽器讀）→ 2 片段（波形裁剪、去背景音樂）
+// → 3 聲音（可以勾好幾個，各自的音高）→ 4 試聽（後端一個一個轉，轉好就能聽；音高不對改了重轉；勾要的再加入）。
+// 3、4 步的狀態在後端的草稿（S.draft）；在既有音效上「加一個聲音版本」「重轉這個版本」也走 3、4 步。
 const addDlg = $("#add-dlg"), cvPick = $("#cv-file"), trAudio = $("#tr-audio"), trCanvas = $("#tr-canvas"), trWave = $("#tr-wave");
 const MAX_CLIP = 20 * 60, WAVE_MAX_S = 30 * 60, PEAK_RATE = 100;   // 一次最多 20 分鐘；超過 30 分鐘不畫波形；每秒 100 個峰值
-const ADD = {step:1, src:"file", file:null, uvr:false, raw:false, voice:"", pitch:null, waiting:null};   // voice：在這裡選的聲音（空的＝跟著目前的聲音）；pitch：在這裡調的音高（null＝照那個聲音的設定）；waiting：送出下載時的 convert id，等新的那個好
-const TR = {kind:"", url:"", dur:0, peaks:null, s:0, e:0, v0:0, v1:0, drag:null, raf:0, stopAt:null, token:0};
+// pick：第 3 步勾的聲音 key（"" ＝原聲）→ 音高；drop：第 4 步取消勾選的版本編號；waiting：送出下載時的 convert id，等新的那個好；
+// upload：上傳中的 Promise；draftId：已經從後端帶入過的草稿
+const ADD = {step:1, src:"file", file:null, uvr:false, waiting:null, upload:null, pick:new Map(), drop:new Set(), draftId:null};
+const TR = {kind:"", url:"", dur:0, peaks:null, s:0, e:0, v0:0, v1:0, drag:null, raf:0, stopAt:null, token:0, init:null};
 function fmtT(t){
   t = Math.round(Math.max(0, t) * 10) / 10;
   const h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), s = (t % 60).toFixed(1).padStart(4, "0");
@@ -1641,21 +1707,71 @@ async function req(url, opts){
 }
 const postJSON = (url, body) => req(url, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body || {})});
 
-// 「變聲」可以用任何一個有 RVC 模型的聲音（兩種模式都行）；預設是目前的聲音。一個都沒有就只能「不變聲」
 const addVoices = () => (S?.voices || []).filter(v => v.rvc);
-const addVoice = () => { const l = addVoices(); return l.find(v => v.key === ADD.voice) || l.find(v => v.key === S.voice) || l[0]; };
-const addPitch = () => ADD.pitch ?? addVoice()?.pitch ?? 0;
-const addCanVoice = () => !!addVoice();
-const addRaw = () => ADD.raw || !addCanVoice();
+const vName = k => k ? (S?.voices || []).find(v => v.key === k)?.name || k : "原聲";
+const clampP = p => Math.max(-24, Math.min(24, p));
+const addTarget = () => { const d = S?.draft; return d?.target ? (S.sounds || []).find(x => x.id === d.target) || null : null; };
+const stepper = (p, off = false) => `<div class="stepper"><button type="button" data-d="-1" aria-label="降低音高" ${off ? "disabled" : ""}>−</button>`
+  + `<output>${signed(p ?? 0)}<small>半音</small></output><button type="button" data-d="1" aria-label="提高音高" ${off ? "disabled" : ""}>＋</button></div>`;
+function syncDraft(){   // 後端的草稿換了一個（重新整理頁面、加聲音版本）：勾選的聲音、去背景聲照草稿
+  const d = S?.draft;
+  if(!d || d.id === ADD.draftId) return;
+  ADD.draftId = d.id; ADD.drop = new Set();
+  if(d.items.length) ADD.pick = new Map(d.items.map(it => [it.voice_key, it.pitch]));
+  if(!d.target) ADD.uvr = d.uvr;
+}
+function defaultPick(){   // 第一次到第 3 步：目前的聲音（既有音效：還沒有的第一個）；沒有可以變聲的就原聲
+  const tgt = addTarget(), have = new Set((tgt?.versions || []).map(v => v.raw ? "" : v.voice_key));
+  const rv = addVoices().filter(v => !have.has(v.key)), v = rv.find(v => v.key === S.voice) || rv[0];
+  ADD.pick = new Map(v ? [[v.key, v.pitch ?? 0]] : have.has("") ? [] : [["", null]]);
+}
+function addPrep(){   // 送給後端的片段與去背景聲；重新整理後還沒回到第 2 步的話照草稿原本的
+  const d = S?.draft;
+  if(d && !d.target && !TR.kind) return {start:d.start ?? "", end:d.end ?? "", uvr:d.uvr};
+  return {...trSel(), uvr:ADD.uvr};
+}
+function prepSame(){
+  const d = S?.draft; if(!d) return false; if(d.target) return true;
+  const p = addPrep(), n = x => x === "" || x == null ? null : +x;
+  return n(p.start) === d.start && n(p.end) === d.end && !!p.uvr === d.uvr;
+}
+function canStep(n){
+  const d = S?.draft;
+  if(d?.target) return n === 4 ? d.items.length > 0 : n === 3 && d.replace == null;
+  if(n === 1) return true;
+  if(n === 2) return !!(TR.kind || d);
+  if(n === 3) return !!(TR.kind || d) && trValid();
+  return !!d && d.items.length > 0;
+}
+function stepVal(n){
+  const d = S?.draft;
+  if(n === 1) return d?.name || (TR.kind ? $("#tr-name").textContent : "");
+  if(n === 2){
+    if(!TR.dur && !d) return "";
+    return (TR.dur ? fmtLen(TR.e - TR.s) : d.start != null || d.end != null ? "剪過" : "整段") + (ADD.uvr ? "，去背景" : "");
+  }
+  if(n === 3) return [...ADD.pick.keys()].map(vName).join("、");
+  if(!d?.items.length) return "";
+  const k = d.items.filter(i => i.state === "done" && !ADD.drop.has(i.n)).length;
+  return d.busy ? "轉換中" : `${k} 個要加入`;
+}
 function addUI(){
-  const t = S?.tools || {}, urlOK = t.url !== false, c = S?.convert || {};
+  if(!S) return;
+  const t = S.tools || {}, urlOK = t.url !== false, c = S.convert || {};
+  syncDraft();
+  const d = S.draft, tgt = addTarget();
   if(ADD.waiting != null && c.id != null && c.id !== ADD.waiting){   // 等的下載有結果了
     if(c.state === "ready"){ openTrimUrl(); return; }
     if(c.state === "fail"){ ADD.waiting = null; addErr(c.text || "下載失敗，再試一次"); }
   }
-  const dl = ADD.waiting != null, step2 = ADD.step === 2;
-  $("#add-step1").hidden = step2; $("#add-step2").hidden = !step2;
-  // 「網址」一直點得到：缺下載工具時在那一頁說明原因（停用按鈕的話使用者看不到為什麼）
+  if(ADD.step >= 3 && !d && !TR.kind) ADD.step = 1;   // 草稿不在了（在別的分頁加入或不要了）
+  if(ADD.step === 4 && !d) ADD.step = 3;
+  const step = ADD.step, dl = ADD.waiting != null;
+  for(let i = 1; i <= 4; i++) $(`#add-step${i}`).hidden = step !== i;
+  const sh = ["來源", "片段", "聲音", "試聽"].map((x, i) => `<button type="button" data-n="${i + 1}" ${step === i + 1 ? 'aria-current="step"' : ""}
+    ${step === i + 1 || canStep(i + 1) ? "" : "disabled"}><b>${i + 1} ${x}</b><span>${esc(stepVal(i + 1))}</span></button>`).join("");
+  const steps = $("#add-steps"); if(steps._html !== sh){ steps._html = sh; steps.innerHTML = sh; }
+  // 第 1 步：「網址」一直點得到，缺下載工具時在那一頁說明原因（停用按鈕的話使用者看不到為什麼）
   $$("#add-src button").forEach(b => { b.setAttribute("aria-pressed", b.dataset.v === ADD.src); b.disabled = dl; });
   $("#add-url-pane").hidden = ADD.src !== "url"; $("#add-file-pane").hidden = ADD.src !== "file";
   $("#add-url").disabled = dl || !urlOK;
@@ -1668,90 +1784,213 @@ function addUI(){
     $("#add-dl-bar").classList.toggle("det", pct != null); $("#add-dl-bar").style.setProperty("--p", `${pct ?? 0}%`);
     $("#add-dl-sec").textContent = mine && c.started ? Math.max(0, Math.round(Date.now() / 1000 - c.started)) : 0;
   }
+  // 第 2 步：去背景聲
   const uvrOK = t.uvr !== false;
   if(!uvrOK) ADD.uvr = false;
   $("#add-uvr").disabled = !uvrOK;
   $("#add-uvr").setAttribute("aria-checked", ADD.uvr);
-  $("#add-uvr-note").textContent = uvrOK ? "只留人聲再轉換，多花一點時間" : "缺少去背景聲的模型，把整包重新解壓一次才能用";
-  $("#add-h").textContent = step2 ? "選要哪一段" : "新增音效";
-  const raw = addRaw(), canVoice = addCanVoice();
-  $$("#add-mode button").forEach(b => { b.setAttribute("aria-pressed", (b.dataset.v === "raw") === raw); b.disabled = b.dataset.v === "voice" && !canVoice; });
-  const vSel = $("#add-voice"), vHtml = addVoices().map(v => `<option value="${esc(v.key)}">${esc(v.name)}${v.key === S.voice ? "（目前）" : ""}</option>`).join("");
-  if(vSel._html !== vHtml){ vSel._html = vHtml; vSel.innerHTML = vHtml; }   // 內容沒變就不重建，免得打開中的選單被關掉
-  if(canVoice && vSel.value !== addVoice().key) vSel.value = addVoice().key;
-  $("#add-voice-row").hidden = raw;
-  if(+$("#add-pitch").value !== addPitch()) $("#add-pitch").value = addPitch();
-  $("#add-pitch-out").innerHTML = `<b>${signed(addPitch())}</b><small>半音</small>`;
-  $("#add-mode-note").textContent = !raw ? "男聲變女聲約 +12，女變男約 −12，加入後還能改"
-    : canVoice ? "保留音效原本的聲音" : "保留音效原本的聲音。要變聲的話，先匯入一個有即時變聲模型的聲音";
-  $("#add-uvr-row").hidden = raw;
-  $("#add-back").hidden = !step2;
+  $("#add-uvr-note").textContent = uvrOK ? "只做一次，每個聲音版本都用去掉後的" : "缺少去背景聲的模型，把整包重新解壓一次才能用";
+  if(step === 3) vUI(tgt);
+  if(step === 4 && d) rUI(d);
+  const rk = d?.replace != null && d.items[0] ? d.items[0].voice_key : null;
+  $("#add-h").textContent = !tgt ? "新增音效" : rk != null ? `重轉「${tgt.name}」的 ${vName(rk)}` : `「${tgt.name}」加聲音版本`;
+  // 底部按鈕
+  const back = $("#add-back");
+  back.hidden = step === 1 || (tgt && (step === 3 || d.replace != null));
+  back.textContent = step === 2 ? "換一個" : "上一步";
   $("#add-cancel").textContent = dl ? "關閉" : "取消";
   const ok = $("#add-ok");
-  ok.hidden = !step2 && ADD.src !== "url";
-  ok.textContent = step2 ? "加入" : "下載";
-  ok.disabled = step2 ? !trValid() : dl || !urlOK || !$("#add-url").value.trim();
+  ok.hidden = step === 1 && ADD.src !== "url";
+  if(step === 1){ ok.textContent = "下載"; ok.disabled = dl || !urlOK || !$("#add-url").value.trim(); }
+  else if(step === 2){ ok.textContent = "下一步"; ok.disabled = !trValid(); }
+  else if(step === 3){
+    const same = prepSame(), n = [...ADD.pick].filter(([k, p]) =>
+      !(same && d.items.some(i => i.voice_key === k && (i.raw || i.pitch === p) && i.state !== "fail"))).length;
+    ok.textContent = n ? `轉換 ${n} 個` : "下一步"; ok.disabled = !ADD.pick.size;
+  }else if(d){
+    const k = d.items.filter(i => i.state === "done" && !ADD.drop.has(i.n)).length;
+    ok.textContent = d.replace != null ? "換掉原本的" : tgt ? `加入 ${k} 個版本` : k > 1 ? `加入音效板（${k} 個版本）` : "加入音效板";
+    ok.disabled = d.busy || !k;
+  }
   trLen();
 }
+// 第 3 步：原聲＋每個有即時變聲模型的聲音，可以勾好幾個；勾了才出現音高（預設是那個聲音在介面上調的值）
+function vUI(tgt){
+  const have = new Set((tgt?.versions || []).map(v => v.raw ? "" : v.voice_key)), rv = addVoices();
+  const rows = [{key:"", name:"原聲", sub:"不變聲，照原本的聲音"}, ...rv.map(v => ({key:v.key, name:v.name, pitch:v.pitch ?? 0, sub:v.key === S.voice ? "目前的聲音" : ""}))];
+  const html = rows.map(v => {
+    const on = ADD.pick.has(v.key), dup = have.has(v.key);
+    return `<div class="vrow${on ? "" : " off"}${dup ? " dup" : ""}" data-k="${esc(v.key)}">
+      <button type="button" class="chk" role="checkbox" aria-checked="${on}" ${dup ? "disabled" : ""} aria-label="${esc(v.name)}"><i></i></button>
+      <span class="nm">${esc(v.name)}${dup ? "<small>已經有這個版本</small>" : v.sub ? `<small>${esc(v.sub)}</small>` : ""}</span>
+      ${v.key && on ? stepper(ADD.pick.get(v.key)) : "<span></span>"}</div>`;
+  }).join("");
+  const box = $("#add-vlist"); if(box._html !== html){ box._html = html; box.innerHTML = html; }
+  const nRvc = [...ADD.pick.keys()].filter(Boolean).length, L = TR.dur ? TR.e - TR.s : (S.draft?.items[0]?.seconds || 10);
+  $("#add-vsum").textContent = !rv.length ? "要變聲的話，先匯入一個有即時變聲模型的聲音"
+    : ADD.pick.size ? `選了 ${ADD.pick.size} 個` : "勾要的聲音，可以一次選好幾個";
+  const est = nRvc ? Math.ceil(nRvc * (1 + L * 0.04) + (ADD.uvr && !prepSame() ? 2 + L * 0.07 : 0)) : 0;
+  $("#add-vest").textContent = est ? `大約 ${est} 秒` : "";
+}
+$("#add-vlist").onclick = e => {
+  const row = e.target.closest(".vrow"); if(!row || row.classList.contains("dup")) return;
+  const k = row.dataset.k, b = e.target.closest("[data-d]");
+  if(b){ if(!b.disabled) ADD.pick.set(k, clampP((ADD.pick.get(k) ?? 0) + +b.dataset.d)); }
+  else if(ADD.pick.has(k)) ADD.pick.delete(k);
+  else ADD.pick.set(k, k ? addVoices().find(v => v.key === k)?.pitch ?? 0 : null);
+  addErr(""); addUI();
+};
+// 第 4 步：每個版本一列：試聽、音高（改了出現「用 +N 重轉」）、狀態或要不要加入
+function rUI(d){
+  const lid = listenAudio?.dataset.id;
+  const html = d.items.map(it => {
+    const id = `d${d.id}-${it.n}`, li = lid === id, want = ADD.pick.has(it.voice_key) ? ADD.pick.get(it.voice_key) : it.pitch;
+    const done = it.state === "done", keep = !ADD.drop.has(it.n), changed = done && !it.raw && want !== it.pitch;
+    const st = it.state === "queued" ? `<span class="st">排隊中</span>`
+      : it.state === "running" ? `<span class="st">${d.stage === "prep" ? (d.uvr ? "去背景音樂" : "剪片段") : "轉換中"}<span class="cv-bar" aria-hidden="true"><i></i></span></span>`
+      : it.state === "fail" ? `<button type="button" class="btn-text redo" data-a="redo">再試一次</button>`
+      : changed ? `<button type="button" class="btn-text redo" data-a="redo">用 ${signed(want)} 重轉</button>`
+      : `<button type="button" class="chk" role="checkbox" data-a="keep" aria-checked="${keep}" aria-label="加入${esc(it.voice || "原聲")}"><i></i></button>`;
+    return `<div class="vrow rrow${done && !keep && !changed ? " off" : ""}" data-n="${it.n}" data-k="${esc(it.voice_key)}">
+      <button type="button" class="icon-btn" data-a="listen" ${done ? "" : "disabled"} aria-pressed="${li}" aria-label="${li ? "停止" : "試聽"}${esc(it.voice || "原聲")}" title="試聽（只有你聽得到）">${li ? STOP_SVG : PLAY_SVG}</button>
+      <span class="nm">${esc(it.voice || "原聲")}${it.state === "fail" ? `<small class="err-txt"><span class="ic" aria-hidden="true">!</span>${esc(it.text || "轉換失敗")}</small>`
+        : done && it.seconds ? `<small>${fmtLen(it.seconds)}</small>` : ""}</span>
+      ${it.raw ? "<span></span>" : stepper(want, !done && it.state !== "fail")}${st}</div>`;
+  }).join("");
+  const box = $("#add-rlist"); if(box._html !== html){ box._html = html; box.innerHTML = html; }
+  const n = d.items.filter(i => i.state === "queued" || i.state === "running").length;
+  const live = d.items.some(i => !i.raw && (i.state === "queued" || i.state === "running")) || (d.busy && d.uvr && d.stage === "prep");
+  $("#add-rsum").textContent = n ? `還有 ${n} 個在轉換${live ? "，這段時間即時變聲會暫停" : ""}` : "聽聽看，不要的取消勾選；音高不對改了再重轉";
+}
+$("#add-rlist").onclick = e => {
+  const b = e.target.closest("[data-a],[data-d]"), d = S?.draft; if(!b || b.disabled || !d) return;
+  const row = b.closest(".vrow"), n = +row.dataset.n, k = row.dataset.k, it = d.items.find(i => i.n === n); if(!it) return;
+  if(b.dataset.d){ ADD.pick.set(k, clampP((ADD.pick.has(k) ? ADD.pick.get(k) : it.pitch) + +b.dataset.d)); addUI(); return; }
+  if(b.dataset.a === "listen") listen(`d${d.id}-${n}`, `/api/draft/${n}/file?v=${d.id}`);
+  else if(b.dataset.a === "keep"){ ADD.drop.has(n) ? ADD.drop.delete(n) : ADD.drop.add(n); addUI(); }
+  else if(b.dataset.a === "redo"){ if(!ADD.pick.has(k)) ADD.pick.set(k, it.pitch); draftSend(); }
+};
+async function uploaded(){   // 音檔還在上傳：等它好
+  if(!ADD.upload) return true;
+  $("#add-ok").textContent = "讀取中…";
+  const j = await ADD.upload;
+  ADD.upload = null;
+  if(!j.ok){ addErr(j.error || "讀不了這個檔案，換一個再試"); return false; }
+  return true;
+}
+async function draftSend(){   // 照第 3 步勾的轉換；已經轉好的後端會留著
+  const d = S?.draft;
+  const j = await postJSON("/api/draft", {items:[...ADD.pick].map(([voice, pitch]) => ({voice, pitch})), ...(d?.target ? {} : addPrep())});
+  if(!j.ok){ addErr(j.error || "沒有成功，再試一次"); return false; }
+  addErr(""); return true;
+}
 function addErr(msg){ $("#add-err").hidden = !msg; $("#add-err-text").textContent = msg || ""; }
+function resetAdd(){
+  trReset();
+  Object.assign(ADD, {step:1, src:"file", uvr:false, waiting:null, upload:null, pick:new Map(), drop:new Set(), draftId:null});
+  $("#add-url").value = "";
+}
+function startFile(f){   // 選了音檔：馬上在瀏覽器裡裁剪，同時上傳（到第 3 步按「轉換」時才需要上傳好）
+  resetAdd(); openTrimFile(f);
+  const p = ADD.upload = req(`/api/convert/upload?${new URLSearchParams({name:f.name})}`, {method:"POST", body:f});
+  p.then(j => { if(ADD.upload === p && !j.ok) addErr(j.error || "讀不了這個檔案，換一個再試"); });
+}
+function loadDraftSource(d){   // 重新整理後回到片段：從後端拿來源，選取範圍照草稿
+  TR.init = {s:d.start, e:d.end};
+  trLoad("url", `/api/convert/source?v=d${d.id}`, d.name, d.duration || 0);
+}
 function openAdd({file=null, url=""} = {}){
   if(!S) return;
-  if(!addDlg.open && ADD.step === 1){ ADD.voice = ""; ADD.pitch = null; }   // 重新開始新增：回到目前的聲音
-  const c = S?.convert || {};
-  if(c.state === "running" && c.stage !== "download"){ toast("上一個音檔還在轉換，等它做完再試", {error:true}); return; }
+  const c = S.convert || {}, d = S.draft, busy = d?.busy || (c.state === "running" && c.stage !== "download");
+  if(busy && (file || url || !d)){ toast("上一個音檔還在轉換，等它做完再試", {error:true}); return; }
   addErr("");
-  if(file) openTrimFile(file);
-  else if(c.state === "running"){ trReset(); ADD.step = 1; ADD.src = "url"; if(ADD.waiting == null) ADD.waiting = -1; }   // 重新整理後回來看下載進度
-  else if(url){ trReset(); ADD.step = 1; ADD.src = "url"; $("#add-url").value = url; }
-  else if(c.state === "ready"){ if(!(ADD.step === 2 && TR.kind === "url")) openTrimUrl(); }
-  else if(!(ADD.step === 2 && TR.kind === "file")){ trReset(); ADD.step = 1; if(!$("#add-url").value.trim()) ADD.src = "file"; }   // 關掉前在裁剪音檔的，回到原本的樣子
+  if(file) startFile(file);
+  else if(url){ resetAdd(); ADD.src = "url"; $("#add-url").value = url; }
+  else if(d){
+    syncDraft();
+    if(d.target) ADD.step = d.replace != null ? 4 : Math.max(ADD.step, 3);
+    else{ if(!TR.kind) loadDraftSource(d); if(ADD.step < 2) ADD.step = d.items.length ? 4 : 3; }
+  }
+  else if(c.state === "running"){ resetAdd(); ADD.src = "url"; ADD.waiting = -1; }   // 重新整理後回來看下載進度
+  else if(c.state === "ready"){ if(!(ADD.step === 2 && TR.kind)) openTrimUrl(); }
+  else if(!(ADD.step === 2 && TR.kind === "file")) resetAdd();
   addUI();
   if(!addDlg.open) addDlg.showModal();
   requestAnimationFrame(trDraw);
-  (ADD.step === 2 ? $("#tr-play") : ADD.src === "url" ? $("#add-url") : $("#add-file-btn")).focus();
+  (ADD.step === 2 ? $("#tr-play") : ADD.step === 1 ? (ADD.src === "url" ? $("#add-url") : $("#add-file-btn")) : $("#add-ok")).focus();
+}
+const until = (f, ms) => new Promise(res => { const t0 = Date.now(), go = () => f() ? res(true) : Date.now() - t0 > ms ? res(false) : setTimeout(go, 40); go(); });
+async function addVersion(sid, vid = null){   // 既有的音效：用同一段再加聲音版本（vid 是 null），或重轉某個版本
+  if(addDlg.open) return;
+  const j = await api(`/api/sounds/${sid}/draft`, vid == null ? {} : {vid});
+  if(!j?.ok) return;
+  resetAdd();
+  await until(() => S.draft?.target === sid, 3000);
+  if(vid == null) defaultPick();
+  ADD.step = vid == null ? 3 : 4;
+  openAdd();
 }
 $("#cv-pick").onclick = $("#cv-pick-empty").onclick = $("#cv-ready-go").onclick = () => openAdd();
-$("#cv-ready-drop").onclick = () => { if(TR.kind === "url"){ trReset(); ADD.step = 1; } api("/api/convert/discard"); };
+$("#cv-ready-drop").onclick = () => { resetAdd(); api("/api/convert/discard"); };
+$("#add-steps").onclick = e => {
+  const b = e.target.closest("button"); if(!b || b.disabled) return;
+  const n = +b.dataset.n; if(n === ADD.step) return;
+  if(n === 2 && !TR.kind && S.draft) loadDraftSource(S.draft);
+  if(n === 3 && !ADD.pick.size) defaultPick();
+  trAudio.pause(); ADD.step = n; addErr(""); addUI(); requestAnimationFrame(trDraw);
+};
 $("#add-src").onclick = e => { const b = e.target.closest("button"); if(b && !b.disabled){ ADD.src = b.dataset.v; addErr(""); addUI(); } };
 $("#add-file-btn").onclick = () => cvPick.click();
 cvPick.onchange = () => {
   const f = cvPick.files[0]; cvPick.value = ""; if(!f) return;
   if(!isAudio(f)){ addErr(`${f.name} 不是音檔`); return; }
-  addErr(""); openTrimFile(f);
+  addErr(""); startFile(f); addUI();
 };
 $("#add-url").oninput = () => { addErr(""); addUI(); };
-$("#add-mode").onclick = e => { const b = e.target.closest("button"); if(b && !b.disabled){ ADD.raw = b.dataset.v === "raw"; addUI(); } };
-$("#add-voice").onchange = e => { ADD.voice = e.target.value; ADD.pitch = null; addUI(); };   // 換聲音：音高帶入那個聲音的設定
-$("#add-pitch").oninput = e => { ADD.pitch = +e.target.value; addUI(); };
 $("#add-uvr").onclick = () => { ADD.uvr = !ADD.uvr; addUI(); };
-$("#add-cancel").onclick = () => {
-  if(ADD.step === 2){ if(TR.kind === "url") api("/api/convert/discard"); trReset(); ADD.step = 1; }
+$("#add-cancel").onclick = () => {   // 取消＝這次不加了（下載中只是關掉視窗，下載照樣進行）
+  if(ADD.waiting == null && (S?.draft || S?.convert?.state === "ready" || ADD.upload)) api("/api/convert/discard");
+  if(ADD.waiting == null) resetAdd();
   addDlg.close();
 };
-$("#add-back").onclick = () => {   // 換一個來源（網址下載好的那個不要了）
-  if(TR.kind === "url") api("/api/convert/discard");
-  trReset(); ADD.step = 1; addErr(""); addUI();
+$("#add-back").onclick = () => {
+  if(ADD.step === 2){   // 換一個來源：這個不要了
+    if(S.draft || S.convert?.state === "ready" || ADD.upload) api("/api/convert/discard");
+    resetAdd();
+  }else ADD.step--;
+  trAudio.pause(); addErr(""); addUI(); requestAnimationFrame(trDraw);
 };
-addDlg.addEventListener("close", () => trAudio.pause());
+addDlg.addEventListener("close", () => {
+  trAudio.pause();
+  if(listenAudio?.dataset.id.startsWith("d")) listen(listenAudio.dataset.id);
+  renderSounds();
+});
 addDlg.querySelector("form").addEventListener("submit", async e => {
   e.preventDefault();
   const ok = $("#add-ok");
   if(ok.disabled || ok.hidden) return;
-  addErr(""); ok.disabled = true;
+  addErr("");
   if(ADD.step === 1){   // 下載：好了之後 addUI() 會自己進第 2 步
+    ok.disabled = true;
     const before = S?.convert?.id ?? -1;
     const j = await postJSON("/api/convert-url", {url:$("#add-url").value.trim()});
     if(!j.ok){ addErr(j.error || "沒有成功，再試一次"); addUI(); return; }
     ADD.waiting = before; addUI(); return;
   }
-  const raw = addRaw(), sel = {...trSel(), uvr:ADD.uvr && !raw, raw, ...(raw ? {} : {voice:addVoice().key, pitch:addPitch()})};
-  trAudio.pause();
-  const j = TR.kind === "url"
-    ? await postJSON("/api/convert/source", sel)
-    : await req(`/api/convert?${new URLSearchParams({name:ADD.file.name, ...sel})}`, {method:"POST", body:ADD.file});
+  if(ADD.step === 2){ trAudio.pause(); if(!ADD.pick.size) defaultPick(); ADD.step = 3; addUI(); ok.focus(); return; }
+  if(ADD.step === 3){
+    ok.disabled = true;
+    if(await uploaded() && await draftSend()){ ADD.step = 4; await until(() => S.draft?.items.length, 2000); }
+    addUI(); return;
+  }
+  const d = S.draft; if(!d) return;
+  ok.disabled = true;
+  if(listenAudio?.dataset.id.startsWith("d")) listen(listenAudio.dataset.id);
+  const j = await postJSON("/api/draft/commit", {keep:d.items.filter(i => i.state === "done" && !ADD.drop.has(i.n)).map(i => i.n)});
   if(!j.ok){ addErr(j.error || "沒有成功，再試一次"); addUI(); return; }
-  trReset(); ADD.step = 1; $("#add-url").value = "";
-  addDlg.close();
+  toast(j.replace ? `「${j.name}」已換成新的版本` : j.added ? `「${j.name}」加了 ${j.count} 個聲音版本`
+    : j.count > 1 ? `已加入音效「${j.name}」（${j.count} 個聲音版本）` : `已加入音效「${j.name}」`);
+  resetAdd(); addDlg.close();
 });
 // 在頁面上（不在輸入框裡）貼上網址，直接打開「新增音效」
 addEventListener("paste", e => {
@@ -1764,7 +2003,7 @@ addEventListener("paste", e => {
 function trReset(){
   trAudio.pause(); cancelAnimationFrame(TR.raf); TR.token++;
   if(TR.kind === "file" && TR.url) URL.revokeObjectURL(TR.url);
-  Object.assign(TR, {kind:"", url:"", dur:0, peaks:null, s:0, e:0, v0:0, v1:0, drag:null, stopAt:null});
+  Object.assign(TR, {kind:"", url:"", dur:0, peaks:null, s:0, e:0, v0:0, v1:0, drag:null, stopAt:null, init:null});
   ADD.file = null;
   trAudio.removeAttribute("src"); trAudio.load();
   $("#add-start").value = $("#add-end").value = "";
@@ -1786,6 +2025,7 @@ async function trLoad(kind, url, name, dur){
   await new Promise(res => {
     if(trAudio.readyState >= 1) return res();
     trAudio.addEventListener("loadedmetadata", res, {once:true}); trAudio.addEventListener("error", res, {once:true});
+    setTimeout(res, 4000);   // 播放器一直沒讀到長度：不等了，下面解碼時就知道長度
   });
   if(tok !== TR.token) return;
   if(trAudio.error){
@@ -1809,6 +2049,7 @@ async function trLoad(kind, url, name, dur){
 }
 function trSetView(){   // 一開始：選整段（超過 20 分鐘就先選前 30 秒），看全部
   TR.s = 0; TR.e = TR.dur > MAX_CLIP ? 30 : TR.dur; TR.v0 = 0; TR.v1 = TR.dur;
+  if(TR.init && TR.dur){ TR.s = Math.min(TR.init.s ?? 0, TR.dur); TR.e = Math.min(TR.init.e ?? TR.dur, TR.dur); }
   trInputs(); trDraw();
 }
 function peaksOf(ab){
@@ -1843,7 +2084,7 @@ function trLen(){
   el.classList.toggle("bad", L > MAX_CLIP || L < 0.5);
   el.innerHTML = L > MAX_CLIP ? `選了 <b>${fmtLen(L)}</b>，最多 20 分鐘` : L < 0.5 ? "至少要 0.5 秒" : `選了 <b>${fmtLen(L)}</b>`;
 }
-function trSelChanged(){ trInputs(); trDraw(); trLen(); if(ADD.step === 2) $("#add-ok").disabled = !trValid(); }
+function trSelChanged(){ trInputs(); trDraw(); addUI(); }
 function trDraw(){
   const c = trCanvas, r = c.getBoundingClientRect(), dpr = devicePixelRatio || 1;
   if(!r.width || ADD.step !== 2) return;
@@ -1888,8 +2129,9 @@ function trTick(){
 }
 function trPlayFrom(t, stopAt){
   if(!TR.dur || trAudio.error) return;
+  stopOthers("trim");
   trAudio.currentTime = t; TR.stopAt = stopAt;
-  trAudio.play().then(trTick).catch(() => addErr("瀏覽器播不出來，可以直接加入"));
+  trAudio.play().then(trTick).catch(() => addErr("瀏覽器播不出來，開始、結束可以直接填"));
 }
 trAudio.onplay = trAudio.onpause = () => { $("#tr-play").textContent = trAudio.paused ? "播放選取" : "停止"; trDraw(); };
 $("#tr-play").onclick = () => trAudio.paused ? trPlayFrom(TR.s, TR.e) : trAudio.pause();
@@ -1963,37 +2205,25 @@ function listen(id, url = `/api/sounds/${id}/file`){
   const stop = listenAudio && listenAudio.dataset.id === id;
   if(listenAudio){ listenAudio.pause(); listenAudio = null; }
   if(!stop){
+    stopOthers("listen");
     const a = listenAudio = new Audio(url); a.dataset.id = id;
-    a.onended = () => { if(listenAudio === a){ listenAudio = null; renderTakes(); } };
-    a.play().catch(() => { if(listenAudio === a) listenAudio = null; renderTakes(); toast("瀏覽器播不出來，用「下載」存下來聽", {error:true}); });
+    a.onended = () => { if(listenAudio === a){ listenAudio = null; listenUI(); } };
+    a.play().catch(e => {   // 還沒開始播就按了停止（AbortError）不算播不出來
+      if(listenAudio !== a || e?.name === "AbortError") return;
+      listenAudio = null; listenUI(); toast("瀏覽器播不出來，用「下載」存下來聽", {error:true});
+    });
   }
-  renderTakes();
+  listenUI();
 }
-async function pitchSound(id){
-  const d = (S.sounds || []).find(x => x.id === id); if(!d) return;
-  if(!d.repitch){ toast(d.kind === "clone" ? "語音克隆產生的音效不能重新轉換" : "這個音效沒有留原始音檔，不能重新轉換。把原本的音檔重新加入一次", {error:true}); return; }
-  const rv = S.voices.filter(v => v.rvc);
-  if(!rv.length){ toast("沒有可以用的即時變聲聲音，先匯入一個", {error:true}); return; }
-  const dlg = $("#pitch-dlg"), r = $("#pitch-range"), sel = $("#pitch-voice"), orig = d.pitch ?? 0;
-  const have = rv.some(v => v.key === d.voice_key);
-  // 當初的聲音不在了：多放一個停用的選項說明，預設改選第一個
-  sel.innerHTML = (have ? "" : `<option value="" disabled>${d.raw ? "不變聲（目前）" : `${esc(d.voice || "原本的聲音")}（已經不在了）`}</option>`)
-    + rv.map(v => `<option value="${esc(v.key)}">${esc(v.name)}${v.key === d.voice_key ? "（目前）" : ""}</option>`).join("");
-  sel.value = have ? d.voice_key : rv[0].key;
-  const show = () => {
-    $("#pitch-out").innerHTML = `<b>${signed(+r.value)}</b><small>半音</small>`;
-    $("#pitch-ok").disabled = sel.value === d.voice_key && +r.value === orig;
-  };
-  $("#pitch-title").textContent = `換「${d.name}」的聲音／音高`;
-  $("#pitch-note").textContent = `用原始音檔重新轉換；現在是 ${d.raw ? "不變聲" : `${d.voice || "?"} ${signed(orig)}`}`;
-  r.value = have ? orig : (rv[0].pitch ?? 0);
-  // 換聲音時音高帶入那個聲音在介面上調的值；換回原本的聲音就回到原本的音高
-  sel.onchange = () => { r.value = sel.value === d.voice_key ? orig : (rv.find(v => v.key === sel.value)?.pitch ?? 0); show(); };
-  r.oninput = show; show();
-  dlg.showModal(); sel.focus();
-  const v = await new Promise(res => dlg.addEventListener("close", () => res(dlg.returnValue), {once:true}));
-  if(v === "ok" && !$("#pitch-ok").disabled)
-    api(`/api/sounds/${id}/pitch`, sel.value === d.voice_key ? {pitch:+r.value} : {pitch:+r.value, voice:sel.value});
+function listenUI(){ renderTakes(); if(S) renderSounds(); }
+// 試聽（只有自己聽：音效、存成音檔、新增音效的第 2、4 步）跟播到 Discord 的音效同時只能有一個，
+// 不然自己耳機裡兩個疊在一起（側音開著時更亂）。開始哪一個就停掉其他的。
+let fxSeen = null;   // 上次看到正在播到 Discord 的音效
+function stopOthers(keep){
+  if(keep !== "listen" && listenAudio){ listenAudio.pause(); listenAudio = null; listenUI(); }
+  if(keep !== "trim" && !trAudio.paused) trAudio.pause();
+  // 記住停掉的是哪個：停止之前就送出的舊狀態晚到時，不要當成又開始播、反過來把試聽停掉
+  if(keep !== "fx" && S?.fx_playing){ fxSeen = S.fx_playing; api("/api/sounds/stop"); }
 }
 async function askName(name, label){   // 重新命名對話框：按儲存且有改才回傳新名字
   const d = $("#rename"), input = $("#rename-input");
@@ -2041,6 +2271,15 @@ function openMenu(btn){
   menuFor = btn; btn.setAttribute("aria-expanded", "true");
   const kind = btn.dataset.kind || "voice";
   menu.querySelectorAll("button").forEach(b => { b.hidden = (b.dataset.for || "voice") !== kind; });
+  if(kind === "sound"){   // 現在選的版本：重轉、下載、刪除都是對它
+    const d = soundOf(btn.dataset.key), multi = (d?.versions || []).length > 1, vn = d?.raw ? "原聲" : d?.voice || "";
+    const set = (act, text, show = true) => { const b = menu.querySelector(`[data-for=sound][data-act="${act}"]`); b.textContent = text; b.hidden = !show; };
+    set("redo", `重轉「${vn}」`, !!d && !d.raw);
+    set("timeline", FX.id === d?.id ? "收起時間軸" : "時間軸");
+    set("download", multi ? `下載「${vn}」` : "下載");
+    set("vdelete", `刪除「${vn}」這個版本`, multi);
+    set("sdelete", multi ? "刪除整個音效" : "刪除");
+  }
   if(kind === "voice"){   // 壞掉的資料夾只能刪
     const ok = S.voices.some(v => v.key === btn.dataset.key);
     menu.querySelector('[data-act="export"]').hidden = !ok;
@@ -2063,11 +2302,18 @@ menu.onclick = async e => {
   const act = e.target.closest("button")?.dataset.act; if(!act || !menuFor) return;
   const key = menuFor.dataset.key, name = menuFor.dataset.name;
   closeMenu();
-  if(act === "listen") listen(key);
-  else if(act === "download"){ const a = document.createElement("a"); a.href = `/api/sounds/${key}/file?download=true`; a.click(); }
+  const sd = soundOf(key);
+  if(act === "addver") addVersion(key);
+  else if(act === "redo") addVersion(key, sd?.cur ?? "");
+  else if(act === "timeline") toggleTimeline(key);
+  else if(act === "download"){ const a = document.createElement("a"); a.href = `/api/sounds/${key}/file?${new URLSearchParams({download:true, vid:sd?.cur ?? ""})}`; a.click(); }
+  else if(act === "vdelete" && sd){
+    const vid = sd.cur, vn = sd.raw ? "原聲" : sd.voice;
+    const j = await api(`/api/sounds/${key}/version/delete`, {vid});
+    if(j?.ok) toast(`已刪除「${name}」的 ${vn}`, {action:{label:"復原", fn:() => api(`/api/sounds/${key}/version/restore`, {vid})}});
+  }
   else if(act === "rename") renameSound(key, name);
   else if(act === "vrename") renameVoice(key, name);
-  else if(act === "pitch") pitchSound(key);
   else if(act === "tosound"){
     const j = await api(`/api/takes/${key}/to-sound`);
     if(j?.ok) toast(`已加入音效「${j.name}」`);

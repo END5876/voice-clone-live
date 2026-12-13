@@ -239,6 +239,60 @@ def create_app(ctrl, hub: EventHub, data_dir: str | Path = "data", host: str | N
             return JSONResponse({"ok": False, "error": "檔案是空的"}, status_code=400)
         return run(ctrl.convert_file, src, Path(name).name or src.name, start, end, uvr, raw, voice or None, pitch)
 
+    @app.post("/api/convert/upload")
+    async def convert_upload(request: Request, name: str = ""):
+        """新增音效第一步（音檔）：上傳（請求本體就是檔案內容），狀態變 ready，跟網址下載好的一樣等裁剪。"""
+        if ctrl.convert_state.get("state") == "running" or ctrl._draft_busy():
+            return JSONResponse({"ok": False, "error": "上一個音檔還在轉換，等它做完再試"}, status_code=409)
+        ctrl.discard_source()
+        work = data_dir / "convert"
+        shutil.rmtree(work, ignore_errors=True)
+        work.mkdir(parents=True, exist_ok=True)
+        ext = Path(name).suffix.lower()
+        src = work / ("input" + (ext if ext.isascii() and len(ext) <= 6 else ""))
+        size = 0
+        with open(src, "wb") as f:
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > MAX_CONVERT_BYTES:
+                    f.close()
+                    shutil.rmtree(work, ignore_errors=True)
+                    return JSONResponse({"ok": False, "error": "檔案太大（上限 500 MB），先剪短或轉成 mp3 再試"},
+                                        status_code=413)
+                f.write(chunk)
+        if size == 0:
+            src.unlink(missing_ok=True)
+            return JSONResponse({"ok": False, "error": "檔案是空的"}, status_code=400)
+        return run(ctrl.set_source, src, Path(name).name or src.name)
+
+    # ---------- 新增音效的草稿：轉好幾個聲音版本、試聽，再加入 ----------
+    @app.post("/api/draft")
+    def draft_convert(body: dict = Body(...)):
+        """{start, end, uvr, items: [{voice, pitch}]}：voice "" ＝原聲。已經轉好的照樣留著。"""
+        items = body.get("items")
+        if not isinstance(items, list) or not all(isinstance(x, dict) for x in items):
+            return JSONResponse({"ok": False, "error": "至少選一個聲音"}, status_code=400)
+        return run(ctrl.draft_convert, body.get("start"), body.get("end"), bool(body.get("uvr")), items)
+
+    @app.get("/api/draft/{n}/file")
+    def draft_file(n: int):
+        try:
+            path = ctrl.draft_file(n)
+        except KeyError as e:
+            return JSONResponse({"ok": False, "error": _msg(e)}, status_code=404)
+        return FileResponse(path, media_type="audio/wav", headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/draft/commit")
+    def draft_commit(body: dict = Body(default={})):
+        """{keep: [n…], name}：把勾選的版本存進音效板。"""
+        keep = body.get("keep")
+        if keep is not None and not (isinstance(keep, list) and all(isinstance(k, int) for k in keep)):
+            return JSONResponse({"ok": False, "error": "要加入的版本不對"}, status_code=400)
+        try:
+            return {"ok": True, **ctrl.draft_commit(keep, body.get("name") or None)}
+        except ValueError as e:
+            return JSONResponse({"ok": False, "error": _msg(e)}, status_code=400)
+
     @app.post("/api/convert-url")
     def convert_url(body: dict = Body(...)):
         """從網址新增音效，第一步：{url} 只下載聲音到 data/convert，好了狀態變 ready 等裁剪。"""
@@ -317,6 +371,24 @@ def create_app(ctrl, hub: EventHub, data_dir: str | Path = "data", host: str | N
         voice = body.get("voice")
         return sound_call(ctrl.repitch_sound, sid, pitch, str(voice) if voice else None)
 
+    @app.post("/api/sounds/{sid}/draft")
+    def sound_draft(sid: str, body: dict = Body(default={})):
+        """{vid}：重新轉換這個版本；沒給：用同一段再加聲音版本。"""
+        vid = body.get("vid")
+        return sound_call(ctrl.draft_from_sound, sid, None if vid is None else str(vid))
+
+    @app.post("/api/sounds/{sid}/version")
+    def sound_version(sid: str, body: dict = Body(...)):
+        return sound_call(ctrl.select_sound_version, sid, str(body.get("vid") or ""))
+
+    @app.post("/api/sounds/{sid}/version/delete")
+    def sound_version_delete(sid: str, body: dict = Body(...)):
+        return sound_call(lambda: {"voice": ctrl.delete_sound_version(sid, str(body.get("vid") or "")).get("voice")})
+
+    @app.post("/api/sounds/{sid}/version/restore")
+    def sound_version_restore(sid: str, body: dict = Body(...)):
+        return sound_call(lambda: {"voice": ctrl.restore_sound_version(sid, str(body.get("vid") or "")).get("voice")})
+
     @app.post("/api/sounds/{sid}/delete")
     def sound_delete(sid: str):
         return sound_call(lambda: {"name": ctrl.delete_sound(sid)["name"]})
@@ -326,14 +398,15 @@ def create_app(ctrl, hub: EventHub, data_dir: str | Path = "data", host: str | N
         return sound_call(lambda: {"name": ctrl.restore_sound(sid)["name"]})
 
     @app.get("/api/sounds/{sid}/file")
-    def sound_file(sid: str, download: bool = False):
+    def sound_file(sid: str, download: bool = False, vid: str | None = None):
+        """現在選的版本（或 vid 指定的版本）的音檔。"""
         if ctrl.sounds is None:
             return JSONResponse({"ok": False, "error": "音效板沒有啟用"}, status_code=400)
         try:
-            d, path = ctrl.sounds.get(sid), ctrl.sounds.path(sid)
+            d, v, path = ctrl.sounds.get(sid), ctrl.sounds.version(sid, vid), ctrl.sounds.path(sid, vid)
         except KeyError as e:
             return JSONResponse({"ok": False, "error": _msg(e)}, status_code=404)
-        name = f"{d['name']}-{d['voice']}.wav" if d.get("voice") else f"{d['name']}.wav"
+        name = f"{d['name']}-{v['voice']}.wav" if v.get("voice") else f"{d['name']}.wav"
         return FileResponse(path, media_type="audio/wav", filename=name if download else None)
 
     # ---------- 存成音檔（data/takes） ----------

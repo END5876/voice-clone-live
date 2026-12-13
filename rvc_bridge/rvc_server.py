@@ -370,7 +370,16 @@ class Engine:
 
     def convert(self, params: dict) -> dict:
         """把 src 音檔用目前載入的模型轉換，寫成 dst（wav）。pitch 沒給就用即時變聲目前的音高。
-        直接沿用即時變聲已經載入的 HuBERT、合成器、RMVPE，不多佔顯存。"""
+        直接沿用即時變聲已經載入的 HuBERT、合成器、RMVPE，不多佔顯存。
+        only_pre = 只剪片段、去背景聲，寫到 pre 就結束（不用載入模型）。"""
+        if params.get("only_pre"):
+            src = params.get("src") or ""
+            if not os.path.isfile(src):
+                raise FileNotFoundError(f"找不到音檔：{src}")
+            if not params.get("pre"):
+                raise ValueError("沒有指定 pre")
+            pre = self._prepare(src, params.get("dst") or params["pre"], params)
+            return {"pre": pre}
         if not self.ready or self.rvc is None:
             raise RuntimeError("還沒載入模型")
         src, dst = params.get("src") or "", params.get("dst") or ""

@@ -1,9 +1,13 @@
 """音效板：轉換好的音檔存成一顆顆按鈕，按下去播到送給 Discord 的輸出。
 
 data/sounds/
-  sounds.json      [{id, name, voice, voice_key, pitch, src, seconds, created}]，照加入順序；
-                   不變聲的音效多一個 raw: true，沒有聲音和音高
-  <id>.wav         16-bit 單聲道，存的時候已經把響度調到跟講話一樣（loudness.TARGET_LUFS）
+  sounds.json      [{id, name, voice, voice_key, pitch, src, seconds, created, versions, cur}]，照加入順序；
+                   不變聲的音效多一個 raw: true，沒有聲音和音高。
+                   一個音效可以有好幾個聲音版本：versions = [{vid, voice, voice_key, pitch, raw, seconds}]，
+                   cur = 現在選的版本；最上層的 voice / voice_key / pitch / raw / seconds 永遠等於現在選的那個。
+                   只有一個版本的（含舊版存的）可以沒有 versions，當作 vid ""。
+  <id>.wav         16-bit 單聲道，存的時候已經把響度調到跟講話一樣（loudness.TARGET_LUFS）；第一個版本（vid ""）
+  <id>-<vid>.wav   之後加的版本
   <id>.src.<副檔名> 使用者上傳的原始音檔：事後調整音高時拿它重新轉換
   *.del            刪掉的（同一次執行內可以復原；下次啟動清掉）
 
@@ -12,6 +16,7 @@ data/sounds/
 from __future__ import annotations
 
 import json
+import shutil
 import threading
 import time
 import uuid
@@ -24,6 +29,7 @@ RAW_SR = 48000        # 不變聲的音效：解碼成這個取樣率
 RAW_MAX_S = 20 * 60   # 一次最長 20 分鐘（跟 RVC 轉換一樣）
 PEAK_MAX = 0.95       # 正規化後的最大值（軟限幅的上限）
 NAME_MAX = 40
+VER_KEYS = ("voice", "voice_key", "pitch", "raw", "seconds")   # 每個版本各自的欄位
 
 
 def read_wav(path) -> tuple[int, np.ndarray]:
@@ -108,15 +114,17 @@ class SoundBank:
         self.index = index
         self.normalize = normalize
         self._lock = threading.Lock()
-        self._cache: dict[str, tuple[int, np.ndarray]] = {}
+        self._cache: dict[tuple[str, str], tuple[int, np.ndarray]] = {}   # (id, vid) → 聲音
         self.deleted: dict[str, dict] = {}
+        self.deleted_versions: dict[tuple[str, str], tuple[dict, int]] = {}
+        shutil.rmtree(self.root / "_draft", ignore_errors=True)   # 上次沒加入的草稿（controller 的新增音效）
         for pat in ("*.del", "_tmp-*"):            # 上次刪掉的（這次已經不能復原）、做到一半的暫存
             for f in self.root.glob(pat):
                 f.unlink(missing_ok=True)
         self.items: list[dict] = []
         try:
             data = json.loads((self.root / index).read_text(encoding="utf-8"))
-            self.items = [d for d in data if (self.root / f"{d['id']}.wav").is_file()]
+            self.items = [d for d in data if self._wav(d["id"], d.get("cur", "")).is_file()]
         except (OSError, ValueError, KeyError, TypeError):
             pass
 
@@ -132,15 +140,50 @@ class SoundBank:
     def _level(self, sr: int, x: np.ndarray) -> np.ndarray:
         return normalize(x, sr) if self.normalize else x
 
+    def _wav(self, sid: str, vid: str = "") -> Path:
+        return self.root / (f"{sid}-{vid}.wav" if vid else f"{sid}.wav")
+
+    @staticmethod
+    def versions(d: dict) -> list[dict]:
+        """這個音效的所有版本（不改 d；舊的只有一個版本的音效也會回傳一個）。"""
+        if d.get("versions"):
+            return d["versions"]
+        return [{"vid": "", **{k: d[k] for k in VER_KEYS if k in d}}]
+
+    def _vers(self, d: dict) -> list[dict]:
+        """要改版本之前呼叫：沒有 versions 的補上（呼叫的人負責 _save）。"""
+        if not d.get("versions"):
+            d["versions"] = self.versions(d)
+            d["cur"] = d["versions"][0]["vid"]
+        return d["versions"]
+
+    @staticmethod
+    def _sync(d: dict):
+        """最上層的欄位換成現在選的版本。"""
+        v = next(x for x in d["versions"] if x["vid"] == d.get("cur", ""))
+        for k in VER_KEYS:
+            if k in v:
+                d[k] = v[k]
+            else:
+                d.pop(k, None)
+
+    def version(self, sid: str, vid: str | None = None) -> dict:
+        d = self.get(sid)
+        vid = d.get("cur", "") if vid is None else vid
+        for v in self.versions(d):
+            if v["vid"] == vid:
+                return v
+        raise KeyError("找不到這個聲音版本，可能已經刪掉了")
+
     def get(self, sid: str) -> dict:
         for d in self.items:
             if d["id"] == sid:
                 return d
         raise KeyError("找不到這個音效，可能已經刪掉了")
 
-    def path(self, sid: str) -> Path:
-        self.get(sid)
-        return self.root / f"{sid}.wav"
+    def path(self, sid: str, vid: str | None = None) -> Path:
+        """現在選的版本（或指定的 vid）的音檔。"""
+        return self._wav(sid, self.version(sid, vid)["vid"])
 
     def src_path(self, sid: str) -> Path | None:
         """原始音檔（調整音高要用）；舊版建的音效沒有留。"""
@@ -148,7 +191,8 @@ class SoundBank:
         return self.root / src if src and (self.root / src).is_file() else None
 
     def summary(self) -> list[dict]:
-        return [{**{k: v for k, v in d.items() if k != "src"}, "repitch": self.src_path(d["id"]) is not None}
+        return [{**{k: v for k, v in d.items() if k != "src"}, "versions": self.versions(d), "cur": d.get("cur", ""),
+                 "repitch": self.src_path(d["id"]) is not None}
                 for d in self.items]
 
     def add(self, wav_path, name: str, voice: str = "", *, voice_key: str = "", pitch: int | None = None,
@@ -168,45 +212,132 @@ class SoundBank:
             self._save()
         return item
 
-    def replace_audio(self, sid: str, wav_path, pitch: int, *, voice: str | None = None,
-                      voice_key: str | None = None) -> dict:
-        """重新轉換後（調整音高、換聲音）：換掉聲音，名字與位置不變。"""
+    def replace_audio(self, sid: str, wav_path, pitch: int | None, *, voice: str | None = None,
+                      voice_key: str | None = None, vid: str | None = None, raw: bool = False) -> dict:
+        """重新轉換後（調整音高、換聲音）：換掉某個版本（沒給＝現在選的）的聲音，名字與位置不變。
+        raw = 換成不變聲的版本。"""
         sr, x = read_wav(wav_path)
         with self._lock:
             d = self.get(sid)
-            tmp = self.root / f"{sid}.wav.tmp"
+            vers = self._vers(d)
+            v = next((v for v in vers if v["vid"] == (d.get("cur", "") if vid is None else vid)), None)
+            if v is None:
+                raise KeyError("找不到這個聲音版本，可能已經刪掉了")
+            path = self._wav(sid, v["vid"])
+            tmp = path.with_name(path.name + ".tmp")
             write_wav(tmp, sr, self._level(sr, x))
-            tmp.replace(self.root / f"{sid}.wav")
-            self._cache.pop(sid, None)
-            d["pitch"], d["seconds"] = int(pitch), round(len(x) / sr, 2)
-            if voice_key is not None:
-                d["voice"], d["voice_key"] = voice or voice_key, voice_key
-                d.pop("raw", None)               # 本來不變聲的，現在變成某個聲音了
+            tmp.replace(path)
+            self._cache.pop((sid, v["vid"]), None)
+            v["seconds"] = round(len(x) / sr, 2)
+            if raw:
+                v.update(voice="", voice_key="", pitch=None, raw=True)
+            else:
+                v["pitch"] = int(pitch) if pitch is not None else v.get("pitch")
+                if voice_key is not None:
+                    v["voice"], v["voice_key"] = voice or voice_key, voice_key
+                    v.pop("raw", None)           # 本來不變聲的，現在變成某個聲音了
+            self._sync(d)
             self._save()
         return d
+
+    def add_version(self, sid: str, wav_path, voice: str = "", *, voice_key: str = "", pitch: int | None = None,
+                    raw: bool = False, select: bool = True) -> dict:
+        """同一段音效多一個聲音版本（不動原本的版本）。回傳新版本。"""
+        sr, x = read_wav(wav_path)
+        with self._lock:
+            d = self.get(sid)
+            vers = self._vers(d)
+            vid = uuid.uuid4().hex[:6]
+            write_wav(self._wav(sid, vid), sr, self._level(sr, x))
+            v = {"vid": vid, "voice": voice, "voice_key": voice_key, "pitch": pitch, "seconds": round(len(x) / sr, 2)}
+            if raw:
+                v.update(voice="", voice_key="", pitch=None, raw=True)
+            vers.append(v)
+            if select:
+                d["cur"] = vid
+            self._sync(d)
+            self._save()
+        return v
+
+    def select_version(self, sid: str, vid: str) -> dict:
+        with self._lock:
+            d = self.get(sid)
+            if not any(v["vid"] == vid for v in self.versions(d)):
+                raise KeyError("找不到這個聲音版本，可能已經刪掉了")
+            if vid != d.get("cur", ""):
+                self._vers(d)
+                d["cur"] = vid
+                self._sync(d)
+                self._save()
+        return d
+
+    def remove_version(self, sid: str, vid: str) -> dict:
+        """刪掉一個版本（至少要留一個；要全刪就刪整個音效）。同一次執行內可以 restore_version。"""
+        with self._lock:
+            d = self.get(sid)
+            vers = self._vers(d)
+            v = next((v for v in vers if v["vid"] == vid), None)
+            if v is None:
+                raise KeyError("找不到這個聲音版本，可能已經刪掉了")
+            if len(vers) == 1:
+                raise ValueError("只剩這個版本，要刪的話刪整個音效")
+            pos = vers.index(v)
+            f = self._wav(sid, vid)
+            f.replace(f.with_name(f.name + ".del"))
+            vers.remove(v)
+            self._cache.pop((sid, vid), None)
+            if d.get("cur", "") == vid:
+                d["cur"] = vers[min(pos, len(vers) - 1)]["vid"]
+            self._sync(d)
+            self.deleted_versions[(sid, vid)] = (v, pos)
+            self._save()
+        return v
+
+    def restore_version(self, sid: str, vid: str) -> dict:
+        with self._lock:
+            d = self.get(sid)
+            got = self.deleted_versions.pop((sid, vid), None)
+            f = self._wav(sid, vid)
+            g = f.with_name(f.name + ".del")
+            if got is None or not g.is_file():
+                raise KeyError("找不到要復原的聲音版本")
+            v, pos = got
+            g.replace(f)
+            vers = self._vers(d)
+            vers.insert(min(pos, len(vers)), v)
+            d["cur"] = vid
+            self._sync(d)
+            self._save()
+        return v
 
     def rename_voice(self, old_key: str, new_key: str, name: str) -> int:
         """聲音改名後，把記著舊名字的音效一起改（換聲音／音高時才找得到當初的聲音）。回傳改了幾個。"""
         n = 0
         with self._lock:
             for d in [*self.items, *self.deleted.values()]:
-                if old_key and d.get("voice_key") == old_key:
-                    d["voice_key"], d["voice"] = new_key, name
-                    n += 1
+                hit = False
+                for v in [d, *d.get("versions", ())]:
+                    if old_key and v.get("voice_key") == old_key:
+                        v["voice_key"], v["voice"] = new_key, name
+                        hit = True
+                n += hit
             if n:
                 self._save()
         return n
 
     def load(self, sid: str) -> tuple[int, np.ndarray]:
-        path = self.path(sid)
-        if sid not in self._cache:
-            sr, x = read_wav(path)
+        """現在選的版本的聲音。"""
+        vid = self.version(sid)["vid"]
+        key = (sid, vid)
+        if key not in self._cache:
+            sr, x = read_wav(self._wav(sid, vid))
             # 舊版存的音效是用別的方法調音量的，播之前用現在這套再調一次（已經調好的幾乎不會變）
-            self._cache[sid] = (sr, self._level(sr, x))
-        return self._cache[sid]
+            self._cache[key] = (sr, self._level(sr, x))
+        return self._cache[key]
 
     def _files(self, d: dict) -> list[Path]:
-        return [self.root / f"{d['id']}.wav"] + ([self.root / d["src"]] if d.get("src") else [])
+        return ([self._wav(d["id"], v["vid"]) for v in self.versions(d)]
+                + ([self.root / d["src"]] if d.get("src") else []))
 
     def rename(self, sid: str, name: str) -> dict:
         with self._lock:
@@ -222,7 +353,8 @@ class SoundBank:
             for f in self._files(d):
                 f.replace(f.with_name(f.name + ".del"))
             self.items.remove(d)
-            self._cache.pop(sid, None)
+            for k in [k for k in self._cache if k[0] == sid]:
+                self._cache.pop(k)
             self.deleted[sid] = {**d, "_pos": pos}
             self._save()
         return d
@@ -230,7 +362,7 @@ class SoundBank:
     def restore(self, sid: str) -> dict:
         with self._lock:
             d = self.deleted.pop(sid, None)
-            if d is None or not (self.root / f"{sid}.wav.del").is_file():
+            if d is None or not self._wav(sid, d.get("cur", "")).with_suffix(".wav.del").is_file():
                 raise KeyError("找不到要復原的音效")
             for f in self._files(d):
                 g = f.with_name(f.name + ".del")

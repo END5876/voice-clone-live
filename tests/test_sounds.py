@@ -234,3 +234,55 @@ def test_soundbank_keeps_source_for_repitch(tmp_path):
     # 舊版建的（沒有 src）不能調
     old = bank.add(_wav(tmp_path / "o3.wav", 0.5), "舊的")
     assert bank.summary()[-1]["repitch"] is False and bank.src_path(old["id"]) is None
+
+
+def test_soundbank_versions(tmp_path):
+    """一個音效好幾個聲音版本：加、選、刪、復原；最上層的欄位永遠是現在選的那個；舊的音效當作一個版本。"""
+    bank = SoundBank(tmp_path / "sounds")
+    d = bank.add(_wav(tmp_path / "a.wav", 1.0), "嗨", "Alice", voice_key="alice", pitch=12,
+                 src=_wav(tmp_path / "s.wav", 1.0))
+    sid = d["id"]
+    assert [v["vid"] for v in bank.summary()[0]["versions"]] == [""], "還沒加版本的當作一個（vid 空的）"
+    assert "versions" not in bank.get(sid), "只有一個版本時不用改存檔格式"
+    v = bank.add_version(sid, _wav(tmp_path / "b.wav", 2.0), "Bob", voice_key="bob", pitch=0, select=False)
+    raw = bank.add_version(sid, _wav(tmp_path / "c.wav", 0.5), raw=True)
+    d = bank.get(sid)
+    assert d["cur"] == raw["vid"] and d.get("raw") and d["voice"] == "" and d["seconds"] == 0.5
+    assert (tmp_path / "sounds" / f"{sid}-{v['vid']}.wav").is_file()
+    assert len(bank.load(sid)[1]) == 20000, "播的是現在選的版本"
+    bank.select_version(sid, v["vid"])
+    assert bank.get(sid)["voice_key"] == "bob" and "raw" not in bank.get(sid) and len(bank.load(sid)[1]) == 80000
+    with pytest.raises(KeyError):
+        bank.select_version(sid, "nope")
+
+    # 換掉某個版本（不是現在選的那個也行）
+    bank.replace_audio(sid, _wav(tmp_path / "a2.wav", 1.5), 7, voice="Alice", voice_key="alice", vid="")
+    assert bank.version(sid, "")["pitch"] == 7 and bank.version(sid, "")["seconds"] == 1.5
+    assert bank.get(sid)["voice_key"] == "bob", "現在選的不變"
+
+    # 刪除版本：刪現在選的就換到旁邊那個；可以復原；只剩一個不能刪
+    bank.remove_version(sid, v["vid"])
+    assert bank.get(sid)["cur"] == raw["vid"] and len(bank.versions(bank.get(sid))) == 2
+    bank.restore_version(sid, v["vid"])
+    assert [x["vid"] for x in bank.versions(bank.get(sid))] == ["", v["vid"], raw["vid"]]
+    assert bank.get(sid)["cur"] == v["vid"]
+    bank.remove_version(sid, raw["vid"])
+    bank.remove_version(sid, "")
+    with pytest.raises(ValueError):
+        bank.remove_version(sid, v["vid"])
+
+    # 聲音改名：每個版本記的聲音都跟著改
+    bank.restore_version(sid, "")
+    assert bank.rename_voice("alice", "alicia", "Alicia") == 1
+    assert bank.version(sid, "")["voice_key"] == "alicia"
+
+    # 重開：版本、現在選的都還在；整個刪掉、復原連每個版本的檔案
+    again = SoundBank(tmp_path / "sounds")
+    d = again.get(sid)
+    assert d["cur"] == "" and [x["vid"] for x in again.versions(d)] == ["", v["vid"]]
+    assert not list((tmp_path / "sounds").glob("*.del")), "沒復原的版本下次啟動清掉"
+    again.remove(sid)
+    files = lambda: sorted(f.name for f in (tmp_path / "sounds").glob(f"{sid}*.wav"))  # noqa: E731
+    assert files() == []
+    again.restore(sid)
+    assert files() == sorted([f"{sid}.wav", f"{sid}-{v['vid']}.wav", f"{sid}.src.wav"])

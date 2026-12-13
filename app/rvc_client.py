@@ -150,6 +150,20 @@ class RVCClient:
             self.ready = was_ready
         return self.info
 
+    def prepare(self, src, pre, *, start: float | None = None, end: float | None = None, uvr: bool = False,
+                timeout: float = 1800) -> dict:
+        """只剪片段、去背景聲（不用載入聲音），結果寫到 pre。期間即時變聲暫停。"""
+        self.busy = True
+        self._reset_acc()
+        pre = str(Path(pre).resolve())
+        params = {"src": str(Path(src).resolve()), "dst": pre, "pre": pre, "only_pre": True,
+                  "start": start, "end": end, "uvr": bool(uvr)}
+        try:
+            return self._request("convert", params, timeout=timeout)
+        finally:
+            self.busy = False
+            self._reset_acc()
+
     def convert(self, src, dst, pitch: int | None = None, timeout: float = 1800, *, start: float | None = None,
                 end: float | None = None, uvr: bool = False, pre=None) -> dict:
         """用目前載入的模型轉換整個音檔（src → dst wav）。pitch = None 用即時變聲目前的音高。轉換期間即時變聲暫停。
