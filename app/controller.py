@@ -199,6 +199,7 @@ class Controller:
                 "monitor": getattr(self.player, "monitor", None) is not None,
                 "monitor_volume": getattr(self.player, "monitor_volume", 0.6),
                 "main_volume": getattr(self.player, "main_volume", 1.0),
+                "auto_level": getattr(self.player, "auto_level", True),
                 "input_device": (getattr(self.capture, "choice", None) or "") if self.capture else "",
                 "output_device": getattr(self.player, "output_choice", "auto") or "auto",
                 "monitor_device": getattr(self.player, "monitor_device", "default") or "default",
@@ -295,6 +296,7 @@ class Controller:
             self.pipeline.cancel_current(quiet=True)
         self.segmenter.ui_pressed.clear()
         self.mode = mode
+        self._reset_level()
         self._apply_output()
         self._pick_voice_for(mode)
         self.log("info", f"切換到「{MODE_NAMES[mode]}」模式")
@@ -478,6 +480,7 @@ class Controller:
         if self.raw:
             self.set_raw(False, quiet=True)     # 選了聲音＝不要原始聲音了
         self.voices.select(key)
+        self._reset_level()
         self.log("info", f"切換成 {v.name}")
         self.push_state()
         if self.mode == "clone":
@@ -628,6 +631,12 @@ class Controller:
                 v = self.voices.current
                 self.log("info", f"改回{v.name}的聲音" if v else "關掉原始聲音")
         self.push_state()
+
+    def _reset_level(self):
+        """自動平衡音量：換了聲音就重新估計（每個聲音本來的大小聲差很多）。"""
+        f = getattr(self.player, "reset_level", None)
+        if f:
+            f()
 
     def toggle_raw(self):
         self.set_raw(not self.raw)
@@ -1251,6 +1260,10 @@ class Controller:
             elif k == "main_volume":
                 self.player.set_main_volume(max(0.0, min(2.0, float(val))))
                 self._save_prefs()
+            elif k == "auto_level":
+                if hasattr(self.player, "set_auto_level"):
+                    self.player.set_auto_level(bool(val))
+                self._save_prefs()
             elif k == "output":
                 self.set_output(val)
             elif k in ("input_device", "output_device", "monitor_device"):
@@ -1509,6 +1522,8 @@ class Controller:
             self.player.set_monitor_volume(float(p["monitor_volume"]))
         if "main_volume" in p:
             self.player.set_main_volume(max(0.0, min(2.0, float(p["main_volume"]))))
+        if "auto_level" in p and hasattr(self.player, "set_auto_level"):
+            self.player.set_auto_level(bool(p["auto_level"]))
         if p.get("monitor_device"):
             self.player.monitor_device = p["monitor_device"]
         if p.get("language") in LANGUAGES:
@@ -1527,6 +1542,7 @@ class Controller:
         data.update({"monitor": self.player.monitor is not None, "monitor_volume": self.player.monitor_volume,
                      "monitor_device": self.player.monitor_device,
                      "main_volume": self.player.main_volume,
+                     "auto_level": getattr(self.player, "auto_level", True),
                      "output_device": getattr(self.player, "output_choice", "auto"),
                      "language": self.cfg.tts.text_lang, "setup_done": self.setup_done,
                      "hotkeys": self.global_hotkeys()})

@@ -10,23 +10,7 @@ import numpy as np
 from scipy.signal import resample_poly
 
 from .audio_io import find_device
-
-
-LIMIT_KNEE = 0.7      # 超過這個值（約 −3 dBFS）開始平滑壓縮
-LIMIT_CEIL = 0.95     # 最大不會超過這個值，留一點餘裕給 Discord 的處理
-
-
-def soft_limit(x: np.ndarray) -> np.ndarray:
-    """軟限幅：小聲的完全不動，大聲的用 tanh 平滑壓到 LIMIT_CEIL 以下。
-    硬截斷（np.clip）會產生方波般的破音，Discord 的噪音抑制也容易把它當成噪音濾掉。"""
-    a = np.abs(x)
-    over = a > LIMIT_KNEE
-    if not over.any():
-        return x
-    y = x.copy()
-    room = LIMIT_CEIL - LIMIT_KNEE
-    y[over] = np.sign(x[over]) * (LIMIT_KNEE + room * np.tanh((a[over] - LIMIT_KNEE) / room))
-    return y
+from .loudness import LIMIT_CEIL, LIMIT_KNEE, Leveler, soft_limit  # noqa: F401 — 舊的 import 路徑照樣能用
 
 
 def resample(pcm: np.ndarray, sr_in: int, sr_out: int) -> np.ndarray:
@@ -255,6 +239,9 @@ class Player:
         self.monitor_volume = monitor_volume
         self._started = False
         self.sinks = [self.main]          # 整個換掉，播放執行緒不會讀到改到一半的 list
+        # 自動平衡音量：講話的聲音（變聲、語音克隆）和原始聲音各一個，都調到跟音效板一樣的響度
+        self.level_voice = Leveler()
+        self.level_raw = Leveler()
         print(f"[播放] 輸出到：{self.main.name or '（沒有播放裝置）'}（{self.main.sr} Hz）")
         if monitor_device is not None:
             self.set_monitor(True)
@@ -321,7 +308,20 @@ class Player:
         if self.monitor is not None:
             self.monitor.volume = v
 
+    @property
+    def auto_level(self) -> bool:
+        return self.level_voice.enabled
+
+    def set_auto_level(self, on: bool):
+        self.level_voice.enabled = self.level_raw.enabled = bool(on)
+
+    def reset_level(self):
+        """換聲音、換模式：重新估計響度（新的聲音可能本來就比較大聲或小聲）。"""
+        self.level_voice.reset()
+        self.level_raw.reset()
+
     def push(self, sr: int, pcm: np.ndarray):
+        pcm = self.level_voice(sr, pcm)
         for s in self.sinks:
             s.push(resample(pcm, sr, s.sr))
 
@@ -329,6 +329,7 @@ class Player:
 
     def push_raw(self, sr: int, pcm: np.ndarray):
         """原始聲音：麥克風的小塊直接送出去。取樣率不同的裝置（例如側音）用有狀態的重新取樣，接縫才不會喀喀響。"""
+        pcm = self.level_raw(sr, pcm)
         rs = getattr(self, "_raw_rs", None)
         if rs is None:
             rs = self._raw_rs = {}

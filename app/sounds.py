@@ -3,7 +3,7 @@
 data/sounds/
   sounds.json      [{id, name, voice, voice_key, pitch, src, seconds, created}]，照加入順序；
                    不變聲的音效多一個 raw: true，沒有聲音和音高
-  <id>.wav         16-bit 單聲道，存的時候已經把音量拉到差不多
+  <id>.wav         16-bit 單聲道，存的時候已經把響度調到跟講話一樣（loudness.TARGET_LUFS）
   <id>.src.<副檔名> 使用者上傳的原始音檔：事後調整音高時拿它重新轉換
   *.del            刪掉的（同一次執行內可以復原；下次啟動清掉）
 
@@ -22,8 +22,7 @@ import numpy as np
 
 RAW_SR = 48000        # 不變聲的音效：解碼成這個取樣率
 RAW_MAX_S = 20 * 60   # 一次最長 20 分鐘（跟 RVC 轉換一樣）
-TARGET_RMS = 0.1      # 約 −20 dBFS，跟正常講話差不多大聲
-PEAK_MAX = 0.9
+PEAK_MAX = 0.95       # 正規化後的最大值（軟限幅的上限）
 NAME_MAX = 40
 
 
@@ -87,13 +86,12 @@ def decode_audio(path, start: float | None = None, end: float | None = None) -> 
     return x
 
 
-def normalize(x: np.ndarray) -> np.ndarray:
-    """拉到 TARGET_RMS，但最大值不超過 PEAK_MAX（音效之間、跟講話之間才不會差太多）。"""
-    peak = float(np.abs(x).max()) if len(x) else 0.0
-    if peak < 1e-4:
-        return x
-    rms = float(np.sqrt(np.mean(x * x)))
-    return (x * min(TARGET_RMS / max(rms, 1e-6), PEAK_MAX / peak)).astype(np.float32)
+def normalize(x: np.ndarray, sr: int) -> np.ndarray:
+    """調到跟講話一樣的響度（loudness.TARGET_LUFS）：只算有聲音的部分、照人耳的感覺加權，
+    開頭結尾很安靜、低音很重的音效才不會比別的大聲或小聲。"""
+    from .loudness import level_clip
+
+    return level_clip(x, sr)
 
 
 def clean_name(name: str) -> str:
@@ -131,8 +129,8 @@ class SoundBank:
         """這個資料夾裡的暫存檔名（下次啟動沒用完的會清掉）。"""
         return self.root / f"_tmp-{uuid.uuid4().hex[:8]}{suffix}"
 
-    def _level(self, x: np.ndarray) -> np.ndarray:
-        return normalize(x) if self.normalize else x
+    def _level(self, sr: int, x: np.ndarray) -> np.ndarray:
+        return normalize(x, sr) if self.normalize else x
 
     def get(self, sid: str) -> dict:
         for d in self.items:
@@ -158,7 +156,7 @@ class SoundBank:
         """加入一個音效。src = 原始音檔，會搬進音效板資料夾（之後調整音高時重新轉換用）。extra 原樣存進清單。"""
         sr, x = read_wav(wav_path)
         sid = uuid.uuid4().hex[:10]
-        write_wav(self.root / f"{sid}.wav", sr, self._level(x))
+        write_wav(self.root / f"{sid}.wav", sr, self._level(sr, x))
         item = {"id": sid, "name": clean_name(name), "voice": voice, "voice_key": voice_key, "pitch": pitch,
                 "seconds": round(len(x) / sr, 2), "created": round(time.time()), **extra}
         if src is not None and Path(src).is_file():
@@ -177,7 +175,7 @@ class SoundBank:
         with self._lock:
             d = self.get(sid)
             tmp = self.root / f"{sid}.wav.tmp"
-            write_wav(tmp, sr, self._level(x))
+            write_wav(tmp, sr, self._level(sr, x))
             tmp.replace(self.root / f"{sid}.wav")
             self._cache.pop(sid, None)
             d["pitch"], d["seconds"] = int(pitch), round(len(x) / sr, 2)
@@ -202,7 +200,9 @@ class SoundBank:
     def load(self, sid: str) -> tuple[int, np.ndarray]:
         path = self.path(sid)
         if sid not in self._cache:
-            self._cache[sid] = read_wav(path)
+            sr, x = read_wav(path)
+            # 舊版存的音效是用別的方法調音量的，播之前用現在這套再調一次（已經調好的幾乎不會變）
+            self._cache[sid] = (sr, self._level(sr, x))
         return self._cache[sid]
 
     def _files(self, d: dict) -> list[Path]:

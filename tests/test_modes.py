@@ -126,6 +126,15 @@ class FakePlayer:
 
     def set_main_volume(self, v):
         self.main_volume = v
+
+    auto_level = True
+    level_resets = 0
+
+    def set_auto_level(self, on):
+        self.auto_level = bool(on)
+
+    def reset_level(self):
+        self.level_resets += 1
     monitor_broken = False
 
     def set_monitor(self, on):
@@ -675,6 +684,26 @@ def test_monitor_toggle_is_remembered(voice_dir, tmp_path, tts_url, rvc_port):
     assert player3.monitor is None and any("側音" in e.get("text", "") for e in events3)
     with pytest.raises(ValueError, match="VB-Cable"):
         ctrl3.update_settings({"monitor": True})
+
+
+def test_auto_level_setting_is_remembered_and_resets_on_voice_change(voice_dir, tmp_path, tts_url, rvc_port):
+    """自動平衡音量：介面開關記在 prefs；換聲音、換模式時重新估計響度。"""
+    ctrl, player, events = make_ctrl(voice_dir, tmp_path, tts_url, rvc_port)
+    ctrl.prefs_path = tmp_path / "prefs.json"
+    assert ctrl.snapshot()["settings"]["auto_level"] is True
+    ctrl.update_settings({"auto_level": False})
+    assert player.auto_level is False and ctrl.snapshot()["settings"]["auto_level"] is False
+
+    ctrl2, player2, _ = make_ctrl(voice_dir, tmp_path, tts_url, rvc_port)
+    ctrl2.prefs_path = ctrl.prefs_path
+    ctrl2.load_prefs()
+    assert player2.auto_level is False
+
+    before = player2.level_resets
+    other = next(k for k, v in ctrl2.voices.voices.items()
+                 if v.supports(ctrl2.mode) and k != getattr(ctrl2.voices.current, "key", None))
+    ctrl2.select_voice(other)
+    assert player2.level_resets == before + 1
 
 
 def test_language_choice_sets_stt_and_tts(voice_dir, tmp_path, tts_url, rvc_port):
