@@ -44,7 +44,17 @@ def main():
         traceback.print_exc()
         if GUI:
             from app.desktop import message_box
-            message_box("程式出錯關掉了。\n\n原因寫在 logs\\app.log，可以把整個 logs 資料夾傳給提供程式的人。")
+            from app.report import crash_report, reveal
+            path = crash_report(ROOT)
+            if path is None:
+                message_box("程式出錯關掉了。\n\n原因寫在 logs\\app.log，可以把整個 logs 資料夾傳給提供程式的人。")
+            else:
+                message_box(f"程式出錯關掉了。\n\n已經把紀錄打包成「{path.name}」，按確定後會打開它所在的資料夾，"
+                            "把這個檔案傳給提供程式的人。")
+                try:
+                    reveal(path)
+                except Exception:  # noqa: BLE001
+                    pass
         raise
 
 

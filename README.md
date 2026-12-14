@@ -115,9 +115,10 @@ powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -Edition rvc -NoVoi
 已經拿到程式的人不用重新下載整包：程式開著時會到 GitHub Releases 看有沒有新版（剛開的時候、之後每 12 小時），使用者按「更新」就自動下載、換檔、重開。
 
 1. 雙擊 `scripts\dev\打包工具.bat` → 「做更新檔」（或 `runtime\python.exe -X utf8 scripts\dev\make_update.py`）→ `dist\vcl-update-<版本>.zip`（不到 1 MB）。版本是日期，自動寫進 `app\version.json`，記得一起 commit。
+   第一次要先 `make_update.py --new-key`：產生簽章私鑰（`%APPDATA%\voice-clone-live\update-signing.key`，換電腦用環境變數 `VCL_UPDATE_KEY` 指到它）並寫好 `app\update_key.pub`（要 commit）。**私鑰不進 repo、要另外備份**：弄丟了就做不出舊使用者裝得進去的更新檔，只能發新的本體包。
 2. 到 GitHub 建 Release：標籤 `v<版本>`，內文寫改了什麼（對方會看到，前 600 字），把 zip 拖上去，**檔名不能改**，不要勾 pre-release（勾了不算最新版）。
 
-- `app\update.py` 檢查、下載、核對（GitHub 給的 SHA256＋`update.json` 裡每個檔案的 SHA256）；`app\apply_update.py` 複製到 `data\update\` 執行：等主程式結束 → 換檔 → 打開新版 → 2 分鐘內開不起來就換回舊的。紀錄在 `logs\update.log`。
+- `app\update.py` 檢查、下載、核對（GitHub 給的 SHA256、`update.sig` 是 `update.json` 的 Ed25519 簽章（`app\sign.py`，純 Python），用 `app\update_key.pub` 驗證，不對就不裝，GitHub 帳號被盜也裝不進別人的電腦；再核對 `update.json` 裡每個檔案的 SHA256）；`app\apply_update.py` 複製到 `data\update\` 執行：等主程式結束 → 換檔 → 打開新版 → 2 分鐘內開不起來就換回舊的。紀錄在 `logs\update.log`。
 - 有 `.git` 的資料夾（開發機）不會更新。`data`、`voices`、`logs`、`config.yaml` 一律不碰，所以**新設定的預設值要寫在 `app\config.py`**，只改 `config.yaml` 舊使用者拿不到。
 - 更新檔是完整的程式，**隔了幾版都直接跳到最新**，不用一版一版更新；沒更新到的版本說明會一起列出來。
 - 換引擎、Python 套件這種小檔裝不下的：`make_update.py` 會發現跟 `scripts\dev\base.json` 記的不一樣、擋下來；確定真的換過才用 `--new-base`（`base` 加一，舊的會被告知要拿新的本體包），並重新打包本體包。

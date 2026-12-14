@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import traceback
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlparse
@@ -211,34 +212,6 @@ def create_app(ctrl, hub: EventHub, data_dir: str | Path = "data", host: str | N
             return {"inputs": [], "outputs": [], "error": str(e)}
 
     # ---------- 轉換音檔 ----------
-    @app.post("/api/convert")
-    async def convert(request: Request, name: str = "", start: str = "", end: str = "", uvr: bool = False,
-                      raw: bool = False, voice: str = "", pitch: int | None = None):
-        """上傳要轉換的音檔（請求本體就是檔案內容）。只留最近一次的檔案，放在 data/convert。
-        start / end 只取一段（秒或 1:23），uvr 先去掉背景音樂，raw 不變聲，
-        voice 用哪個聲音（沒給＝目前的），pitch 音高（沒給＝那個聲音的設定）。"""
-        if ctrl.convert_state.get("state") == "running":
-            return JSONResponse({"ok": False, "error": "上一個音檔還在轉換，等它做完再試"}, status_code=409)
-        work = data_dir / "convert"
-        if work.exists():
-            shutil.rmtree(work, ignore_errors=True)
-        work.mkdir(parents=True, exist_ok=True)
-        ext = Path(name).suffix.lower()
-        src = work / ("input" + (ext if ext.isascii() and len(ext) <= 6 else ""))   # 路徑保持純英文
-        size = 0
-        with open(src, "wb") as f:
-            async for chunk in request.stream():
-                size += len(chunk)
-                if size > MAX_CONVERT_BYTES:
-                    f.close()
-                    shutil.rmtree(work, ignore_errors=True)
-                    return JSONResponse({"ok": False, "error": "檔案太大（上限 500 MB），先剪短或轉成 mp3 再試"},
-                                        status_code=413)
-                f.write(chunk)
-        if size == 0:
-            return JSONResponse({"ok": False, "error": "檔案是空的"}, status_code=400)
-        return run(ctrl.convert_file, src, Path(name).name or src.name, start, end, uvr, raw, voice or None, pitch)
-
     @app.post("/api/convert/upload")
     async def convert_upload(request: Request, name: str = ""):
         """新增音效第一步（音檔）：上傳（請求本體就是檔案內容），狀態變 ready，跟網址下載好的一樣等裁剪。"""
@@ -313,17 +286,6 @@ def create_app(ctrl, hub: EventHub, data_dir: str | Path = "data", host: str | N
                  ".ogg": "audio/ogg", ".mp3": "audio/mpeg", ".wav": "audio/wav"}.get(p.suffix.lower())
         return FileResponse(p, media_type=media or "application/octet-stream", headers={"Cache-Control": "no-store"})
 
-    @app.post("/api/convert/source")
-    def convert_source(body: dict = Body(...)):
-        """從網址新增音效，第二步：{start, end, uvr, raw, voice, pitch} 用選好的那段轉換（raw = 不變聲，
-        voice 沒給＝目前的聲音，pitch 沒給＝那個聲音的設定）。"""
-        try:
-            pitch = None if body.get("pitch") is None else int(body["pitch"])
-        except (TypeError, ValueError):
-            return JSONResponse({"ok": False, "error": "音高要是 −24 到 +24 的整數"}, status_code=400)
-        return run(ctrl.convert_source, body.get("start"), body.get("end"), bool(body.get("uvr")),
-                   bool(body.get("raw")), str(body.get("voice") or "") or None, pitch)
-
     @app.post("/api/convert/discard")
     def convert_discard():
         return run(ctrl.discard_source)
@@ -361,15 +323,6 @@ def create_app(ctrl, hub: EventHub, data_dir: str | Path = "data", host: str | N
     @app.post("/api/sounds/{sid}/rename")
     def sound_rename(sid: str, body: dict = Body(...)):
         return sound_call(ctrl.rename_sound, sid, str(body.get("name", "")))
-
-    @app.post("/api/sounds/{sid}/pitch")
-    def sound_pitch(sid: str, body: dict = Body(...)):
-        try:
-            pitch = int(body.get("pitch"))
-        except (TypeError, ValueError):
-            return JSONResponse({"ok": False, "error": "音高要是 −24 到 +24 的整數"}, status_code=400)
-        voice = body.get("voice")
-        return sound_call(ctrl.repitch_sound, sid, pitch, str(voice) if voice else None)
 
     @app.post("/api/sounds/{sid}/draft")
     def sound_draft(sid: str, body: dict = Body(default={})):
@@ -510,6 +463,21 @@ def create_app(ctrl, hub: EventHub, data_dir: str | Path = "data", host: str | N
             return JSONResponse({"ok": False, "error": f"請自己打開 {folder}"}, status_code=400)
         os.startfile(folder)  # noqa: S606 — 只開本機的 voices 資料夾
         return {"ok": True}
+
+    @app.post("/api/report")
+    def make_report():
+        """回報問題：紀錄、設定、電腦資訊打包成 zip（data/reports），打開檔案總管選好它。"""
+        from . import report
+        try:
+            path = report.make_report(data_dir.parent, ctrl.snapshot(), out_dir=data_dir / "reports")
+        except Exception as e:  # noqa: BLE001
+            traceback.print_exc()
+            return JSONResponse({"ok": False, "error": f"打包失敗：{e}"}, status_code=500)
+        try:
+            report.reveal(path)
+        except Exception:  # noqa: BLE001 — 打不開檔案總管：介面上照樣會說檔案在哪
+            traceback.print_exc()
+        return {"ok": True, "name": path.name, "path": str(path.resolve())}
 
     @app.websocket("/ws")
     async def ws(sock: WebSocket):

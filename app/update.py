@@ -1,6 +1,8 @@
 """一鍵更新：到 GitHub Releases 看有沒有新版，下載更新檔（只有程式，幾 MB），換檔後重開。
 
-- 更新檔由 scripts/dev/make_update.py 產生（vcl-update-<版本>.zip），裡面有 update.json（版本、每個檔案的 SHA256）。
+- 更新檔由 scripts/dev/make_update.py 產生（vcl-update-<版本>.zip），裡面有 update.json（版本、每個檔案的 SHA256）
+  和 update.sig（用提供程式的人的私鑰簽 update.json 的 Ed25519 簽章）。程式裡附公鑰（app/update_key.pub），
+  簽章不對就不安裝：就算 GitHub 帳號被盜、有人上傳假的更新檔，也裝不進別人的電腦。
 - 真正換檔的是 app/apply_update.py：主程式結束後才動手，新版開不起來就換回舊的。
 - data、voices、logs、config.yaml 一律不碰。
 - base 是「底層」（引擎、runtime）的編號：換了引擎、小更新檔裝不下時加一，舊的 base 會被告知要拿完整的包。
@@ -32,6 +34,8 @@ MAX_UNPACKED = 2 * 1024 ** 3            # 解開後上限
 ROOT = Path(__file__).resolve().parent.parent
 VERSION_FILE = "app/version.json"
 KEEP = {"data", "voices", "logs", "dist", "config.yaml"}      # 使用者的東西，更新檔裡有也不收
+PUBKEY_FILE = "app/update_key.pub"      # 驗證更新檔簽章的公鑰（hex）；私鑰只在做更新檔的電腦上
+SIG_NAME = "update.sig"
 
 
 class UpdateError(Exception):
@@ -71,12 +75,30 @@ def sha256(path: Path) -> str:
     return h.hexdigest()
 
 
-def unpack(zip_path: Path, dest: Path) -> dict:
-    """解開並核對每個檔案，回傳 update.json 的內容。任何一個不對就丟 UpdateError，不會只裝一半。"""
+def read_pubkey(root: Path = ROOT) -> bytes | None:
+    try:
+        key = bytes.fromhex((Path(root) / PUBKEY_FILE).read_text(encoding="ascii").strip())
+    except (OSError, ValueError):
+        return None
+    return key if len(key) == 32 else None
+
+
+def unpack(zip_path: Path, dest: Path, pubkey: bytes | None = None) -> dict:
+    """解開並核對每個檔案，回傳 update.json 的內容。任何一個不對就丟 UpdateError，不會只裝一半。
+    pubkey 有給就先驗證 update.json 的簽章（每個檔案的 SHA256 都在 update.json 裡，簽它就等於簽了全部），不對就什麼都不解開。"""
+    from .sign import verify
     bad = UpdateError("下載的更新檔不完整，再試一次")
     try:
         with zipfile.ZipFile(zip_path) as z:
-            info = json.loads(z.read("update.json"))
+            raw = z.read("update.json")
+            if pubkey is not None:
+                try:
+                    sig = z.read(SIG_NAME)
+                except KeyError:
+                    sig = b""
+                if not verify(pubkey, raw, sig):
+                    raise UpdateError("更新檔的簽章不對，可能不是提供程式的人發布的，沒有安裝。跟提供程式的人說一聲")
+            info = json.loads(raw)
             files = info["files"]
             if not parse_version(info["version"]) or not files or VERSION_FILE not in files:
                 raise bad
@@ -115,8 +137,9 @@ class Updater:
     """狀態 state："" 沒事／checking／available／downloading／restarting。error 是給使用者看的原因。"""
 
     def __init__(self, on_change=lambda: None, on_restart=lambda: None, log=lambda kind, text: None,
-                 root: Path = ROOT, opener=_open, spawn=None, url: str = "", argv=()):
+                 root: Path = ROOT, opener=_open, spawn=None, url: str = "", argv=(), pubkey: bytes | None = None):
         self.root = Path(root)
+        self.pubkey = pubkey if pubkey is not None else read_pubkey(self.root)
         self.on_change, self.on_restart, self.log = on_change, on_restart, log
         self.opener, self.spawn = opener, spawn or self._spawn
         self.url, self.argv = url, list(argv)
@@ -221,8 +244,11 @@ class Updater:
             new = self.dir / "new"
             new.mkdir(parents=True, exist_ok=True)
             zip_path = self.dir / "update.zip"
+            if self.pubkey is None:
+                raise UpdateError("這個版本少了驗證更新檔的金鑰（app\\update_key.pub），沒辦法自動更新，"
+                                  "跟提供程式的人拿新的完整壓縮檔")
             self._download(zip_path)
-            info = unpack(zip_path, new)
+            info = unpack(zip_path, new, self.pubkey)
             if parse_version(info["version"]) != parse_version(self.latest):
                 raise UpdateError("更新檔的版本不對，跟提供程式的人說一聲")
             if int(info.get("base", 1)) > self.info["base"]:

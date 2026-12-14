@@ -868,7 +868,7 @@ ul.su-tips{margin:0;padding-left:20px;color:var(--text-2);display:grid;gap:4px}
       <div class="keys" id="keys-voice"></div>
       <div class="note keys-note">點一下按鍵，再按想換成的鍵</div>
     </details>
-    <div class="card-foot"><button class="btn-text" id="setup-again">重新跑一次設定引導</button></div>
+    <div class="card-foot"><button class="btn-text" id="setup-again">重新跑一次設定引導</button> <button class="btn-text" id="report" title="把紀錄、設定、電腦資訊打包成一個檔案，傳給提供程式的人（沒有聲音檔）">回報問題</button></div>
     <div class="card-foot" id="ver-row" hidden><span class="note" id="ver"></span> <button class="btn-text" id="up-check">檢查更新</button></div>
   </section>
 </div>
@@ -1344,6 +1344,15 @@ function updateUI(){
   c.textContent = u.state === "available" ? "更新" : u.state === "checking" ? "檢查中…" : "檢查更新";
 }
 $("#up-go").onclick = () => api("/api/update/install");
+// 回報問題：後端打包好、打開檔案總管選好那個檔案
+$("#report").onclick = async () => {
+  const b = $("#report"); b.disabled = true;
+  const done = toast("打包紀錄中…", {sticky:true});
+  try{
+    const j = await api("/api/report");
+    if(j && j.ok) toast(`已打包成「${j.name}」，檔案總管會選好它，把這個檔案傳給提供程式的人`, {action:{label:"知道了", fn(){}}});
+  } finally { done(); b.disabled = false; }
+};
 $("#up-later").onclick = () => { UP_LATER = S.update.latest; updateUI(); };
 $("#up-check").onclick = () => { UP_LATER = null; api(S.update.state === "available" ? "/api/update/install" : "/api/update/check"); };
 { const v = sessionStorage.getItem("vcl-updated"); if(v){ sessionStorage.removeItem("vcl-updated"); toast(`已更新到 ${v}`); } }
@@ -1376,7 +1385,7 @@ function cableUI(){
 // 引擎連不上：有裝就是啟動失敗（顯存不夠等，原因在紀錄裡），沒裝就是包不完整
 function engineDown(label, key){
   if(S.engines && S.engines[key] === false) return `找不到 ${label} 引擎，這份程式可能沒有解壓完整。把整包重新解壓一次再打開。`;
-  return `${label} 沒有啟動成功，原因寫在下面的紀錄裡。按重新連線再試一次。`;
+  return `${label} 沒有啟動成功，原因寫在下面的紀錄裡。按重新連線再試一次；一直不行就到「設定」最下面按「回報問題」。`;
 }
 
 function notice(){
@@ -1513,7 +1522,7 @@ $$("[data-open-folder]").forEach(b => b.onclick = () => api("/api/voices/open-fo
 // ---------- 音效板：轉換好的音檔變成按鈕，按下去播到送給 Discord 的輸出 ----------
 const AUDIO_EXT = /\.(wav|mp3|m4a|flac|ogg|opus|aac|wma|mp4|webm|mkv|mov)$/i;
 const isAudio = f => AUDIO_EXT.test(f.name) || /^(audio|video)\//.test(f.type);
-let cvTimer = 0, cvSeen = null, cvInit = false;   // cvSeen：已經提示過的轉換 id（重新整理頁面不要再提示一次）
+let cvTimer = 0;
 const signed = n => (n > 0 ? "+" : n < 0 ? "−" : "") + Math.abs(n);
 const fmtSec = s => { s = Math.max(1, Math.round(s || 0)); return s >= 60 ? `${Math.floor(s / 60)} 分 ${s % 60} 秒` : `${s} 秒`; };
 const PAUSE_SVG = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="7" y="6" width="3.5" height="12" rx="1"/><rect x="13.5" y="6" width="3.5" height="12" rx="1"/></svg>';
@@ -1555,7 +1564,6 @@ function renderSounds(){
   $("#cv-run").hidden = st !== "running";
   $("#cv-err").hidden = st !== "fail" || addDlg.open;
   $("#cv-err-text").textContent = c.text || "";
-  $("#cv-pick").disabled = $("#cv-pick-empty").disabled = st === "running" && c.stage !== "download";
   // 關掉對話框時還沒加入的（下載好的、轉到一半的）：在音效板上留一條，點「繼續」回去
   const resume = !addDlg.open && (!!dr || st === "ready");
   $("#cv-ready").hidden = !resume;
@@ -1565,24 +1573,16 @@ function renderSounds(){
     $("#cv-ready-t").textContent = !dr && c.title ? "下載好了" : dr?.busy ? `轉換中 ${done}/${n}` : "還沒加入";
   }
   clearInterval(cvTimer);
-  if(st === "running"){
-    const dl = c.stage === "download", pct = dl && c.progress != null ? Math.round(c.progress) : null;
-    $("#cv-run-name").textContent = dl ? `下載中${pct != null ? ` ${pct}%` : "…"}` : c.name || "";
+  if(st === "running"){   // 只有網址下載會是 running（轉換都在草稿裡）
+    const pct = c.progress != null ? Math.round(c.progress) : null;
+    $("#cv-run-name").textContent = `下載中${pct != null ? ` ${pct}%` : "…"}`;
     $("#cv-bar").classList.toggle("det", pct != null);
     $("#cv-bar").style.setProperty("--p", `${pct ?? 0}%`);
-    $("#cv-note").textContent = dl ? "正在下載影片的聲音，好了再選要哪一段"
-      : c.raw ? "處理中" : (c.uvr ? "去掉背景音樂、轉換中" : "轉換中") + "，這段時間即時變聲會暫停";
+    $("#cv-note").textContent = "正在下載影片的聲音，好了再選要哪一段";
     const tick = () => { $("#cv-elapsed").textContent = Math.max(0, Math.round(Date.now() / 1000 - c.started)); };
     tick(); cvTimer = setInterval(tick, 1000);
   }
   if(addDlg.open) addUI();
-  if(!cvInit){ cvInit = true; cvSeen = c.id ?? null; }
-  if(st === "done" && c.id !== cvSeen){
-    cvSeen = c.id;
-    const d = list.find(x => x.id === c.sound);
-    if(d) toast(!c.repitch ? `已加入音效「${d.name}」`
-      : c.revoice ? `「${d.name}」已改成 ${d.voice} ${signed(d.pitch)}` : `「${d.name}」已改成音高 ${signed(d.pitch)}`);
-  }
 }
 // ---------- 存成音檔：產生的音檔清單（新的在上面）、即時變聲的錄音鈕 ----------
 const PLAY_SVG = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>';
@@ -1901,7 +1901,7 @@ function loadDraftSource(d){   // 重新整理後回到片段：從後端拿來�
 }
 function openAdd({file=null, url=""} = {}){
   if(!S) return;
-  const c = S.convert || {}, d = S.draft, busy = d?.busy || (c.state === "running" && c.stage !== "download");
+  const c = S.convert || {}, d = S.draft, busy = d?.busy;
   if(busy && (file || url || !d)){ toast("上一個音檔還在轉換，等它做完再試", {error:true}); return; }
   addErr("");
   if(file) startFile(file);

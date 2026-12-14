@@ -13,7 +13,7 @@ $tmp = Join-Path $root "dist\launcher.exe"          # csc 的輸出路徑用英�
 New-Item -ItemType Directory -Force (Split-Path $tmp) | Out-Null
 & $csc /nologo /codepage:65001 /target:winexe /optimize+ /platform:anycpu `
     "/win32icon:$(Join-Path $root 'assets\app.ico')" "/out:$tmp" `
-    /reference:System.Windows.Forms.dll (Join-Path $root "launcher\launcher.cs")
+    /reference:System.Windows.Forms.dll /reference:System.Drawing.dll (Join-Path $root "launcher\launcher.cs")
 if ($LASTEXITCODE) { throw "編譯失敗" }
 Move-Item -Force $tmp (Join-Path $root $name)
 Write-Host "完成：$name"

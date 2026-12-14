@@ -32,6 +32,9 @@ if (-not (Test-Path (Join-Path $root "engines\rvc\assets\uvr5_weights\HP5_only_m
 if (-not (Test-Path (Join-Path $root "engines\yt-dlp\yt-dlp.exe"))) {
     throw "缺少 engines\yt-dlp\yt-dlp.exe（音效板從網址新增用）。先執行 scripts\get_ytdlp.ps1"
 }
+if (-not (Test-Path (Join-Path $root "app\update_key.pub"))) {
+    throw "缺少 app\update_key.pub（驗證更新檔的公鑰），沒有它對方就不能一鍵更新。執行 scripts\dev\make_update.py --new-key"
+}
 if (-not (Test-Path (Join-Path $root "engines\ffmpeg\ffmpeg.exe"))) {
     throw "缺少 engines\ffmpeg\ffmpeg.exe。先執行 scripts\get_ffmpeg.ps1"
 }

@@ -14,16 +14,23 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts" / "dev"))
 import make_update  # noqa: E402
 
-from app import apply_update, update  # noqa: E402
+from app import apply_update, sign, update  # noqa: E402
+
+SEED = bytes(range(32))                 # 測試用的簽章私鑰
+PUB = sign.public_key(SEED)
 
 
-def make_zip(path, version="2026.12.12", files=None, base=1, hashes=None):
+def make_zip(path, version="2026.12.12", files=None, base=1, hashes=None, seed=SEED, tamper=False):
+    """做更新檔；seed=None 不簽，tamper=True 簽完再改 update.json。"""
     files = {"app/version.json": json.dumps({"version": version, "base": base}).encode(), **(files or {})}
+    manifest = json.dumps({"version": version, "base": base, "files":
+                           hashes or {n: hashlib.sha256(d).hexdigest() for n, d in files.items()}}).encode()
     with zipfile.ZipFile(path, "w") as z:
         for n, d in files.items():
             z.writestr(n, d)
-        z.writestr("update.json", json.dumps({"version": version, "base": base, "files":
-                   hashes or {n: hashlib.sha256(d).hexdigest() for n, d in files.items()}}))
+        z.writestr("update.json", manifest + (b" " if tamper else b""))
+        if seed is not None:
+            z.writestr(update.SIG_NAME, sign.sign(seed, manifest))
     return Path(path).read_bytes()
 
 
@@ -55,7 +62,7 @@ def env(tmp_path):
     e.spawned, e.restarted, e.root, e.tmp = [], [], root, tmp_path
     e.rel = release(e.data)
     e.up = update.Updater(root=root, opener=e.opener, spawn=e.spawned.append,
-                          on_restart=lambda: e.restarted.append(1), url="http://127.0.0.1:1")
+                          on_restart=lambda: e.restarted.append(1), url="http://127.0.0.1:1", pubkey=PUB)
     return e
 
 
@@ -133,7 +140,8 @@ def test_install_prepares_job_and_restarts(env):
     assert not (env.root / "main.py").exists()      # 主程式結束前不動
 
 
-@pytest.mark.parametrize("break_it", ["truncate", "digest", "hash", "evil", "base", "version", "junk"])
+@pytest.mark.parametrize("break_it", ["truncate", "digest", "hash", "evil", "base", "version", "junk",
+                                      "unsigned", "forged", "tampered"])
 def test_bad_downloads_install_nothing(env, break_it):
     z = env.tmp / "b.zip"
     if break_it == "truncate":
@@ -145,7 +153,10 @@ def test_bad_downloads_install_nothing(env, break_it):
                     "evil": lambda: make_zip(z, files={"../evil.txt": b"x"}),
                     "base": lambda: make_zip(z, base=2),
                     "version": lambda: make_zip(z, version="2026.12.13"),
-                    "junk": lambda: b"not a zip"}[break_it]()
+                    "junk": lambda: b"not a zip",
+                    "unsigned": lambda: make_zip(z, files={"main.py": b"x"}, seed=None),
+                    "forged": lambda: make_zip(z, files={"main.py": b"x"}, seed=b"\x07" * 32),
+                    "tampered": lambda: make_zip(z, files={"main.py": b"x"}, tamper=True)}[break_it]()
         env.rel = release(env.data)
     env.up.check()
     env.up.install_async()
@@ -155,6 +166,26 @@ def test_bad_downloads_install_nothing(env, break_it):
     assert not list(env.tmp.rglob("evil.txt"))
     if break_it == "base":
         assert "完整" in env.up.error
+    if break_it in ("unsigned", "forged", "tampered"):
+        assert "簽章" in env.up.error, env.up.error
+
+
+def test_signature_rfc8032_vectors():
+    sk = bytes.fromhex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
+    pk = bytes.fromhex("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a")
+    sig = bytes.fromhex("e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b")
+    assert sign.public_key(sk) == pk and sign.sign(sk, b"") == sig and sign.verify(pk, b"", sig)
+    assert not sign.verify(pk, b"x", sig) and not sign.verify(pk, b"", sig[:-1] + b"\x00") and not sign.verify(pk, b"", b"")
+
+
+def test_no_public_key_means_no_install(env):
+    """程式裡沒有公鑰（不該發生）：不下載、不安裝，叫他拿完整的包。"""
+    up = update.Updater(root=env.root, opener=env.opener, spawn=env.spawned.append)
+    assert up.pubkey is None
+    up.check()
+    up.install_async()
+    finish(up)
+    assert up.state == "available" and "完整" in up.error and not env.spawned
 
 
 def test_dev_folder_never_updates(env):
@@ -279,13 +310,35 @@ def test_make_update_roundtrip(tmp_path):
         (root / n).parent.mkdir(parents=True, exist_ok=True)
         (root / n).write_text(n, encoding="utf-8")
     (root / "app/version.json").write_text('{"version": "2026.12.10", "base": 1}', encoding="utf-8")
-    r = make_update.make(root, version="2026.12.12")
+    (root / update.PUBKEY_FILE).write_text(PUB.hex(), encoding="ascii")
+    r = make_update.make(root, version="2026.12.12", seed=SEED)
     names = zipfile.ZipFile(r["path"]).namelist()
     assert r["name"] == "vcl-update-2026.12.12.zip" and update.ASSET.fullmatch(r["name"])
     assert not [n for n in names if n.startswith(("voices", "data", "scripts/dev", "config")) or "pycache" in n]
-    info = update.unpack(Path(r["path"]), tmp_path / "out")
+    info = update.unpack(Path(r["path"]), tmp_path / "out", PUB)
     assert info["version"] == "2026.12.12" == update.read_version(root)["version"]
     assert (tmp_path / "out" / make_update.EXE).exists()
+    assert update.PUBKEY_FILE in info["files"], "公鑰本身也跟著更新（換金鑰時用舊的私鑰簽新的公鑰）"
+    with pytest.raises(update.UpdateError, match="簽章"):
+        update.unpack(Path(r["path"]), tmp_path / "out2", sign.public_key(b"\x09" * 32))
+    # 私鑰跟程式裡的公鑰不是一對：做的時候就擋下來
+    with pytest.raises(ValueError, match="不是一對"):
+        make_update.make(root, version="2026.12.13", seed=b"\x09" * 32)
+    assert update.read_version(root)["version"] == "2026.12.12"
+
+
+def test_new_key_and_missing_key(tmp_path, monkeypatch):
+    (tmp_path / "app").mkdir()
+    key = tmp_path / "k" / "update-signing.key"
+    monkeypatch.setenv("VCL_UPDATE_KEY", str(key))
+    assert make_update.key_path() == key
+    with pytest.raises(FileNotFoundError, match="--new-key"):
+        make_update.load_key(tmp_path)
+    make_update.new_key(tmp_path)
+    seed = make_update.load_key(tmp_path)
+    assert update.read_pubkey(tmp_path) == sign.public_key(seed) and len(seed) == 32
+    with pytest.raises(FileExistsError):
+        make_update.new_key(tmp_path)           # 不能不小心蓋掉
 
 
 def test_make_update_failure_keeps_version(tmp_path):
@@ -297,8 +350,9 @@ def test_make_update_failure_keeps_version(tmp_path):
     time.sleep(0.05)
     (tmp_path / make_update.EXE).write_text("x")
     (tmp_path / "app/version.json").write_text('{"version": "2026.12.10", "base": 1}', encoding="utf-8")
-    with pytest.raises(FileNotFoundError):
-        make_update.make(tmp_path, version="2026.12.12")
+    (tmp_path / update.PUBKEY_FILE).write_text(PUB.hex(), encoding="ascii")
+    with pytest.raises(FileNotFoundError, match="缺少"):
+        make_update.make(tmp_path, version="2026.12.12", seed=SEED)
     assert update.read_version(tmp_path)["version"] == "2026.12.10"
 
 
@@ -341,6 +395,7 @@ def test_first_released_updater_can_install_todays_update(env, monkeypatch):
     repo = Path(__file__).resolve().parent.parent
     old, helper = _load("update_v1"), _load("apply_update_v1")
     monkeypatch.setattr(make_update, "build_exe", lambda root: None)
+    monkeypatch.setattr(make_update, "read_pubkey", lambda root: PUB)     # 測試用的金鑰，不用這台電腦的私鑰
     vf = repo / update.VERSION_FILE
     keep = vf.read_bytes()
     exe = repo / make_update.EXE
@@ -348,7 +403,7 @@ def test_first_released_updater_can_install_todays_update(env, monkeypatch):
     if made:
         exe.write_bytes(b"MZ")
     try:
-        z = make_update.make(repo, version="2031.1.1", out=env.tmp / "vcl-update-2031.1.1.zip")
+        z = make_update.make(repo, version="2031.1.1", out=env.tmp / "vcl-update-2031.1.1.zip", seed=SEED)
     finally:
         vf.write_bytes(keep)
         if made:
@@ -408,6 +463,7 @@ class Gone:
 sys.meta_path.insert(0, Gone())
 import main, app.controller, app.web, app.player, app.audio_io, app.engines, app.rewrite, app.rvc_client, app.sounds
 import app.tts_client, app.voices, app.update, app.desktop, app.gpu, app.ytdl, app.winutil, app.segmenter, app.pipeline, app.stt
+import app.report, app.sign, app.ctl.soundboard
 import av, keyboard, sounddevice, uvicorn, websockets, certifi, scipy.signal
 print('fine')"""
     r = subprocess.run([sys.executable, "-X", "utf8", "-c", code], cwd=repo, capture_output=True, text=True, timeout=60,

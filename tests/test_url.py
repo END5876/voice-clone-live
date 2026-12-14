@@ -107,12 +107,15 @@ def test_web_convert_url(voice_dir, tmp_path, tts_url, rvc_port, monkeypatch, fa
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(ctrl, "tool_status", lambda: {"url": True, "uvr": True})
     client = TestClient(create_app(ctrl, EventHub(), data_dir="data"))
-    body = {"start": "0:00.5", "end": "1.5", "uvr": True}
+    prep = {"start": "0:00.5", "end": "1.5", "uvr": True}
 
     def download():
         assert client.post("/api/convert-url", json={"url": "https://ok/watch?v=1"}).json()["ok"]
         assert wait_for(lambda: ctrl.convert_state.get("state") in ("ready", "fail"), 20)
         assert ctrl.convert_state["state"] == "ready", ctrl.convert_state
+
+    def draft(items, **kw):
+        return client.post("/api/draft", json={**kw, "items": items})
 
     assert client.get("/api/convert/source").status_code == 404
     assert client.post("/api/convert-url", json={"url": "hello"}).status_code == 400
@@ -126,74 +129,40 @@ def test_web_convert_url(voice_dir, tmp_path, tts_url, rvc_port, monkeypatch, fa
     r = client.get("/api/convert/source", headers={"Range": "bytes=0-3"})
     assert r.status_code == 206 and r.content == b"RIFF"
 
-    # 第二步：語音克隆模式不能轉、時間寫錯要說清楚，下載好的檔案還留著
-    r = client.post("/api/convert/source", json=body)
-    assert r.status_code == 400 and "即時變聲" in r.json()["error"]
-    ctrl.set_mode("rvc")
-    assert ctrl.wait_idle()
-    for bad, word in (({**body, "start": "abc"}, "看不懂"), ({**body, "start": "1:00", "end": "0:30"}, "晚")):
-        r = client.post("/api/convert/source", json=bad)
+    # 時間寫錯要說清楚，下載好的檔案還留著
+    for bad, word in (({**prep, "start": "abc"}, "看不懂"), ({**prep, "start": "1:00", "end": "0:30"}, "晚")):
+        r = draft([{"voice": "bob"}], **bad)
         assert r.status_code == 400 and word in r.json()["error"], r.text
-    assert ctrl.snapshot()["convert"]["state"] == "ready"
+    assert client.get("/api/convert/source").status_code == 200
+    assert ctrl.snapshot()["draft"] is None and ctrl.snapshot()["convert"]["state"] == "ready", "檢查不過不建立草稿"
 
     # 不要了：檔案刪掉、狀態清掉
     assert client.post("/api/convert/discard").json()["ok"]
-    assert ctrl.snapshot()["convert"] == {} and client.get("/api/convert/source").status_code == 404
+    assert ctrl.snapshot()["convert"] == {} and ctrl.snapshot()["draft"] is None
+    assert client.get("/api/convert/source").status_code == 404
     assert not any((tmp_path / "data" / "convert").glob("*"))
-    r = client.post("/api/convert/source", json=body)
-    assert r.status_code == 400 and "重新貼" in r.json()["error"]
+    r = draft([{"voice": "bob"}], **prep)
+    assert r.status_code == 400 and "重新選" in r.json()["error"]
 
+    # 語音克隆模式也能轉（不用是目前選的聲音）；剪片段＋去背景聲；名字是影片標題
+    ctrl.set_mode("clone")
+    assert ctrl.wait_idle()
     n = len(fake_rvc.uvr_calls)
     download()
-    assert client.post("/api/convert/source", json=body).json()["ok"]
-    assert wait_for(lambda: ctrl.convert_state.get("state") in ("done", "fail"), 20) and ctrl.wait_idle(20)
+    assert draft([{"voice": "carol", "pitch": 7}], **prep).json()["ok"]
+    assert wait_for(lambda: not ctrl.snapshot()["draft"]["busy"], 30) and ctrl.wait_idle(20)
+    assert ctrl.snapshot()["draft"]["items"][0]["state"] == "done", ctrl.snapshot()["draft"]
+    assert client.post("/api/draft/commit", json={}).json()["ok"]
     st = ctrl.snapshot()
-    assert st["convert"]["state"] == "done", st["convert"]
     assert st["tools"] == {"url": True, "uvr": True}
     d = st["sounds"][0]
     assert d["name"] == "測試影片 v1.2", "用影片標題當名字（不能把 .2 當副檔名切掉）"
+    assert (d["voice"], d["voice_key"], d["pitch"]) == ("Carol", "carol", 7)
     assert abs(d["seconds"] - 1.0) < 0.05 and d["repitch"] and len(fake_rvc.uvr_calls) == n + 1
     assert (tmp_path / "sounds" / f"{d['id']}.src.wav").is_file(), "留的是剪好、去過背景聲的版本"
     assert not any((tmp_path / "data" / "convert").glob("*")), "下載的檔案轉完要清掉"
-
-    # 調整音高拿留下來的版本轉：不再剪、不再去背景聲
-    assert client.post(f"/api/sounds/{d['id']}/pitch", json={"pitch": 3}).json()["ok"]
-    assert ctrl.wait_idle(20)
-    st = ctrl.snapshot()
-    assert st["convert"]["state"] == "done" and abs(st["sounds"][0]["seconds"] - 1.0) < 0.05
-    assert len(fake_rvc.uvr_calls) == n + 1
-
-    # 上傳的音檔也能剪、去背景聲
-    wav = _wav16k(tmp_path / "s.wav", 2.0).read_bytes()
-    assert client.post("/api/convert?name=歌.wav&start=1&uvr=true", content=wav).json()["ok"]
-    assert ctrl.wait_idle(20)
-    st = ctrl.snapshot()
-    assert st["convert"]["state"] == "done" and st["sounds"][-1]["name"] == "歌"
-    assert abs(st["sounds"][-1]["seconds"] - 1.0) < 0.05 and len(fake_rvc.uvr_calls) == n + 2
-
-    # 選別的聲音：不用是目前選的，語音克隆模式也行；做完目前的聲音不變
-    assert client.post("/api/convert", params={"name": "a.wav", "voice": "carol", "pitch": 7}, content=wav).json()["ok"]
-    assert ctrl.wait_idle(20)
-    d = ctrl.snapshot()["sounds"][-1]
-    assert (d["voice"], d["voice_key"], d["pitch"]) == ("Carol", "carol", 7)
     assert ctrl.voices.voices["carol"].rvc["pitch"] == 0, "不能動到聲音本身的音高"
-    assert not fake_rvc.Pipeline.last_args["index"], "要用 carol 的模型（沒有索引）"
-    assert ctrl.voices.current_key == "bob" and ctrl.rvc.loaded_key == "bob", "做完要換回目前的聲音"
-    ctrl.set_mode("clone")
-    assert ctrl.wait_idle()
-    download()
-    for key, word in (("nope", "找不到"), ("alice", "沒有即時變聲模型")):
-        r = client.post("/api/convert/source", json={"voice": key})
-        assert r.status_code == 400 and word in r.json()["error"], r.text
-    r = client.post("/api/convert/source", json={"voice": "carol", "pitch": "abc"})
-    assert r.status_code == 400 and "音高" in r.json()["error"]
-    assert ctrl.snapshot()["convert"]["state"] == "ready", "選錯聲音時下載好的還留著"
-    assert client.post("/api/convert/source", json={"voice": "carol", "pitch": -30}).json()["ok"]
-    assert ctrl.wait_idle(20) and ctrl.snapshot()["convert"]["state"] == "done"
-    assert ctrl.snapshot()["sounds"][-1]["pitch"] == -24, "超過範圍要夾到 ±24"
-    assert ctrl.snapshot()["sounds"][-1]["voice_key"] == "carol" and ctrl.mode == "clone"
-    ctrl.set_mode("rvc")
-    assert ctrl.wait_idle()
+    assert ctrl.voices.current_key == "bob" and ctrl.mode == "clone"
 
     # 下載失敗：狀態變失敗、原因看得懂
     assert client.post("/api/convert-url", json={"url": "https://private/x"}).json()["ok"]
@@ -203,17 +172,19 @@ def test_web_convert_url(voice_dir, tmp_path, tts_url, rvc_port, monkeypatch, fa
     # 沒有模型就不能勾去背景聲（下載好的還留著，可以不勾再試）
     download()
     monkeypatch.setattr(ctrl, "tool_status", lambda: {"url": True, "uvr": False})
-    r = client.post("/api/convert/source", json=body)
+    r = draft([{"voice": "bob"}], **prep)
     assert r.status_code == 400 and "重新解壓" in r.json()["error"]
     assert ctrl.snapshot()["convert"]["state"] == "ready"
 
     # 下載好、還沒剪的時候改成上傳音檔：下載的那個丟掉
-    assert client.post("/api/convert?name=b.wav", content=wav).json()["ok"]
-    assert ctrl.wait_idle(20) and ctrl.source_path() is None and ctrl.snapshot()["convert"]["state"] == "done"
+    wav = _wav16k(tmp_path / "s.wav", 2.0).read_bytes()
+    assert client.post("/api/convert/upload?name=b.wav", content=wav).json()["ok"]
+    assert ctrl.source_path().name == "input.wav" and ctrl.snapshot()["convert"]["name"] == "b"
+    assert not (tmp_path / "data" / "convert" / "input.webm").exists()
 
 
 def test_raw_sound_keeps_original_audio(voice_dir, tmp_path, tts_url, rvc_port, monkeypatch, fake_tool):
-    """不變聲的音效：語音克隆模式也能加、不經過引擎；之後可以選一個聲音轉換。"""
+    """不變聲的音效：語音克隆模式也能加、不經過引擎；之後可以換成某個聲音。"""
     from fastapi.testclient import TestClient
 
     from app.web import EventHub, create_app
@@ -224,16 +195,19 @@ def test_raw_sound_keeps_original_audio(voice_dir, tmp_path, tts_url, rvc_port, 
     client = TestClient(create_app(ctrl, EventHub(), data_dir="data"))
     wav = _wav16k(tmp_path / "s.wav", 2.0).read_bytes()
 
-    def add(**q):
-        r = client.post("/api/convert", params={"raw": "true", **q}, content=wav)
-        assert r.json()["ok"], r.text
-        assert wait_for(lambda: ctrl.convert_state.get("state") in ("done", "fail"), 20)
-        assert not any((tmp_path / "data" / "convert").glob("*")), "暫存檔要清掉"
-        return ctrl.snapshot()
+    def add(name, content=wav, **prep):
+        assert client.post("/api/convert/upload", params={"name": name}, content=content).json()["ok"]
+        assert client.post("/api/draft", json={**prep, "items": [{"voice": ""}]}).json()["ok"]
+        assert wait_for(lambda: not ctrl.snapshot()["draft"]["busy"], 20) and ctrl.wait_idle(20)
+        it = ctrl.snapshot()["draft"]["items"][0]
+        if it["state"] == "done":
+            assert client.post("/api/draft/commit", json={}).json()["ok"]
+            assert not any((tmp_path / "data" / "convert").glob("*")), "暫存檔要清掉"
+        return it
 
-    st = add(name="鈴聲.wav")
-    d = st["sounds"][0]
-    assert st["convert"]["state"] == "done" and d["name"] == "鈴聲" and d["raw"] and d["repitch"]
+    assert add("鈴聲.wav")["state"] == "done"
+    d = ctrl.snapshot()["sounds"][0]
+    assert d["name"] == "鈴聲" and d["raw"] and d["repitch"]
     assert d["voice"] == "" and d["pitch"] is None and abs(d["seconds"] - 2.0) < 0.05
     assert not ctrl.rvc.connected, "不變聲不用啟動引擎"
     sr, x = _read_wav(ctrl.sounds.path(d["id"]))
@@ -241,30 +215,32 @@ def test_raw_sound_keeps_original_audio(voice_dir, tmp_path, tts_url, rvc_port, 
     assert sr == 48000 and abs(peak - 220) < 2, "音高跟原本的一樣"
     assert ctrl.sounds.src_path(d["id"]).read_bytes() == wav, "留著原始檔"
 
-    d = add(name="剪.wav", start="0.5", end="1.2")["sounds"][1]
+    assert add("剪.wav", start="0.5", end="1.2")["state"] == "done"
+    d = ctrl.snapshot()["sounds"][1]
     assert abs(d["seconds"] - 0.7) < 0.02
     sr, x = _read_wav(ctrl.sounds.src_path(d["id"]))
     assert abs(len(x) / sr - 0.7) < 0.02, "留的是剪好的那段"
 
-    st = add(name="x.wav", start="10")
-    assert st["convert"]["state"] == "fail" and "超過" in st["convert"]["text"]
-    r = client.post("/api/convert?name=x.txt&raw=true", content=b"\x00" * 1000)
-    assert r.json()["ok"] and wait_for(lambda: ctrl.convert_state.get("state") == "fail")
-    assert "讀不了" in ctrl.convert_state["text"]
+    it = add("x.wav", start="10")
+    assert it["state"] == "fail" and "超過" in it["text"]
+    it = add("x.txt", content=b"\x00" * 1000)
+    assert it["state"] == "fail" and "讀不了" in it["text"]
+    assert client.post("/api/convert/discard").json()["ok"]
 
     assert client.post("/api/convert-url", json={"url": "https://ok/watch?v=1"}).json()["ok"]
     assert wait_for(lambda: ctrl.convert_state.get("state") == "ready", 20)
-    assert client.post("/api/convert/source", json={"raw": True}).json()["ok"]
-    assert wait_for(lambda: ctrl.convert_state.get("state") in ("done", "fail"), 20)
+    assert client.post("/api/draft", json={"items": [{"voice": ""}]}).json()["ok"]
+    assert wait_for(lambda: not ctrl.snapshot()["draft"]["busy"], 20)
+    assert client.post("/api/draft/commit", json={}).json()["ok"]
     assert ctrl.snapshot()["sounds"][-1]["name"] == "測試影片 v1.2" and len(ctrl.sounds.items) == 3
 
-    # 之後想變聲：要選聲音；轉完就不再是「不變聲」
-    r = client.post(f"/api/sounds/{d['id']}/pitch", json={"pitch": 3})
-    assert r.status_code == 400 and "選一個聲音" in r.json()["error"]
-    assert client.post(f"/api/sounds/{d['id']}/pitch", json={"pitch": 3, "voice": "bob"}).json()["ok"]
-    assert ctrl.wait_idle(20)
+    # 之後想變聲：重轉那個版本、選一個聲音；轉完就不再是「不變聲」
+    assert client.post(f"/api/sounds/{d['id']}/draft", json={"vid": ""}).json()["ok"]
+    assert client.post("/api/draft", json={"items": [{"voice": "bob", "pitch": 3}]}).json()["ok"]
+    assert wait_for(lambda: not ctrl.snapshot()["draft"]["busy"], 20) and ctrl.wait_idle(20)
+    assert client.post("/api/draft/commit", json={}).json()["replace"]
     d = ctrl.sounds.get(d["id"])
-    assert "raw" not in d and d["voice_key"] == "bob" and d["pitch"] == 3 and ctrl.convert_state["state"] == "done"
+    assert "raw" not in d and d["voice_key"] == "bob" and d["pitch"] == 3
 
 
 def test_draft_multi_voice(voice_dir, tmp_path, tts_url, rvc_port, monkeypatch, fake_tool):
