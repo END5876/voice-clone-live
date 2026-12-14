@@ -72,7 +72,7 @@ RTX 50 系列與 GTX 16 系列作者沒有實機測過，若在這兩種卡上�
  └─ runtime\pythonw.exe main.py          主程式（沒有黑色視窗）
      ├─ Edge --app 視窗                   使用者看到的介面，關掉視窗＝整個程式結束
      ├─ 網頁伺服器 127.0.0.1:8765         介面（FastAPI＋WebSocket）
-     └─ engines\rvc\runtime\python.exe   變聲引擎（RVC），127.0.0.1:9890（TCP）
+     └─ engines\rvc\runtime\python.exe   變聲引擎（RVC），127.0.0.1:9890（TCP；被系統保留時自動換一個）
 ```
 
 - `start.bat`：跟 exe 一樣，但用有黑色主控台的 `python.exe`，可以**直接看到即時輸出**，除錯時很好用。黑色視窗關掉程式也會結束。
@@ -221,6 +221,7 @@ runtime\python.exe -X utf8 scripts\list_devices.py
 | 「正在啟動變聲引擎」很久 | 第一次啟動要載入模型（新資料夾第一次約 30～60 秒，之後約 10 秒） | 等。超過 4 分鐘會報錯 |
 | 「RVC 超過 240 秒還沒好」 | 引擎啟動卡住 | 看 `logs\rvc.log`；常見是防毒在掃描 `engines\rvc` 裡大量的檔案，把資料夾加入例外 |
 | 「RVC 啟動失敗。最後一行：…」 | 引擎崩潰 | 看 `logs\rvc.log` 完整內容，再用步驟 4 檢查 |
+| `rvc.log` 最後是 `srv.bind` 的 `PermissionError: [WinError 10013]` | 連接埠 9890 被 Windows 保留給 Hyper-V／WSL（`netsh interface ipv4 show excludedportrange protocol=tcp` 看得到） | 新版會自動改用別的連接埠（`app.log` 印「連接埠 9890 被系統保留或佔用，改用 …」）；舊版重新開機通常就好 |
 | 「找不到 RVC（…python.exe）。engines 資料夾不完整…」、「找不到引擎資料夾」 | `engines\rvc` 不完整 | 重新解壓 |
 | `rvc.log` 有 `CUDA out of memory` | 顯示記憶體不夠 | 關掉遊戲或其他吃顯卡的程式（瀏覽器硬體加速、錄影軟體也會吃）再試 |
 | `rvc.log` 有 `CUDA error`、`no kernel image`、`cudaErrorInsufficientDriver` | 驅動太舊或顯示卡不支援 | 更新驅動；確認卡在支援清單內 |

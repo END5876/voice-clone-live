@@ -25,6 +25,33 @@ def port_open(host: str, port: int, timeout: float = 0.3) -> bool:
         return False
 
 
+def _bindable(host: str, port: int) -> bool:
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        s.bind((host, port))
+        return True
+    except OSError:
+        return False
+    finally:
+        s.close()
+
+
+def pick_port(host: str, port: int) -> int:
+    """設定的連接埠能用（或已經有引擎在聽，例如手動開的 .bat）就照用；
+    不能用就請系統給一個空的。Windows 會把一段連接埠保留給 Hyper-V／WSL（每次開機範圍可能不同），
+    綁上去會出現 WinError 10013「存取權限不足」。"""
+    if port_open(host, port) or _bindable(host, port):
+        return port
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        s.bind((host, 0))
+        new = s.getsockname()[1]
+    finally:
+        s.close()
+    print(f"[引擎] 連接埠 {port} 被系統保留或佔用，改用 {new}", flush=True)
+    return new
+
+
 class _Job:
     """Windows Job Object：關閉 handle（主程式結束）時一併結束裡面所有行程。"""
 
@@ -188,19 +215,23 @@ def clone_installed(cfg) -> bool:
 
 
 def build_engines(cfg) -> dict[str, Engine]:
-    """依設定建立兩個引擎；資料夾不存在（開發時沒複製 engines）就不建立，改回手動 .bat 的流程。"""
+    """依設定建立兩個引擎；資料夾不存在（開發時沒複製 engines）就不建立，改回手動 .bat 的流程。
+    連接埠不能用時改用別的，並寫回 cfg（要在建立 TTSClient／RVCClient 之前呼叫）。"""
     if not cfg.engines.autostart:
         return {}
     out = {}
     gsv_dir = (ROOT / cfg.engines.gpt_sovits_dir).resolve()
     u = urlparse(cfg.tts.base_url)
-    gsv = Engine("gpt-sovits", "GPT-SoVITS", gsv_dir,
-                 ["api_v2.py", "-a", u.hostname or "127.0.0.1", "-p", str(u.port or 9880),
-                  "-c", "GPT_SoVITS/configs/tts_infer.yaml"],
-                 u.hostname or "127.0.0.1", u.port or 9880, "start_tts_server.bat")
+    gsv_host = u.hostname or "127.0.0.1"
+    gsv = Engine("gpt-sovits", "GPT-SoVITS", gsv_dir, [], gsv_host, u.port or 9880, "start_tts_server.bat")
     if gsv.installed:
+        gsv.port = pick_port(gsv_host, gsv.port)
+        cfg.tts.base_url = f"{u.scheme or 'http'}://{gsv_host}:{gsv.port}"
+        gsv.args = ["api_v2.py", "-a", gsv_host, "-p", str(gsv.port), "-c", "GPT_SoVITS/configs/tts_infer.yaml"]
         out["gsv"] = gsv
     rvc_dir = (ROOT / cfg.engines.rvc_dir).resolve()
+    if (rvc_dir / "runtime" / "python.exe").exists():
+        cfg.rvc.port = pick_port(cfg.rvc.host, cfg.rvc.port)
     rvc = Engine("rvc", "RVC", rvc_dir,
                  [str(ROOT / "rvc_bridge" / "rvc_server.py"), "--rvc-dir", str(rvc_dir),
                   "--host", cfg.rvc.host, "--port", str(cfg.rvc.port)],

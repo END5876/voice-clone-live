@@ -12,7 +12,12 @@ URL = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796"
 OUT = Path(__file__).resolve().parents[2] / "data" / "ui-check"
 OUT.mkdir(parents=True, exist_ok=True)
 EDGE = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
-prof = tempfile.mkdtemp(prefix="edge-")
+# 每次的 Edge 設定檔約 0.4–0.8 GB：統一放這裡，開始前先清掉之前沒刪乾淨的
+PROF_ROOT = Path(tempfile.gettempdir()) / "vcl-ui-edge"
+PROF_ROOT.mkdir(exist_ok=True)
+for old in PROF_ROOT.iterdir():
+    shutil.rmtree(old, ignore_errors=True)
+prof = tempfile.mkdtemp(prefix="edge-", dir=PROF_ROOT)
 edge = subprocess.Popen([EDGE, "--headless=new", "--remote-debugging-port=9333", f"--user-data-dir={prof}",
                          "--window-size=1280,900", "--no-first-run",
                          # 沒有這個，Edge 會自己換成另一個行程，下面關到的就只是空殼，真正的 Edge 一直留著
@@ -34,7 +39,14 @@ def close_edge():
         time.sleep(0.5)
     if left != "0":
         print(f"[注意] 還有 {left or '不明數量的'} 個測試用的 Edge 沒關掉（{prof}）", flush=True)
-    shutil.rmtree(prof, ignore_errors=True)
+    # Edge 剛結束時檔案可能還被佔著，一次刪不掉：重試，真的刪不掉就說出來（下次執行開頭會再清）
+    for _ in range(10):
+        shutil.rmtree(prof, ignore_errors=True)
+        if not Path(prof).exists():
+            break
+        time.sleep(0.5)
+    else:
+        print(f"[注意] 測試用的 Edge 設定檔刪不掉，下次執行時會再清：{prof}", flush=True)
 
 
 atexit.register(close_edge)

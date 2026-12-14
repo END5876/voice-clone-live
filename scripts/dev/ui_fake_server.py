@@ -6,6 +6,7 @@
 再用 scripts\\dev\\ui_check_rvc_only.py 在無頭 Edge 上檢查。
 聲音放在暫存資料夾：aya（只有變聲）、bob（兩種都有）、carol（只有克隆）。
 """
+import shutil
 import socket
 import sys
 import tempfile
@@ -91,6 +92,10 @@ def free_port():
     return p
 
 
+# 伺服器通常是直接被關掉的，結束時清不到：啟動時清掉一天以前的（今天的可能是另一份正在跑的）
+for old in Path(tempfile.gettempdir()).glob("vcl-ui-*"):
+    if old.is_dir() and time.time() - old.stat().st_mtime > 86400:
+        shutil.rmtree(old, ignore_errors=True)
 tmp = Path(tempfile.mkdtemp(prefix="vcl-ui-"))
 rport = free_port()
 eng = rvc_server.Engine(str(tmp / "rvc"), rvc_module=fake_rvc.module, config=fake_rvc.config, offline=fake_rvc.offline)
