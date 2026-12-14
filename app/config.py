@@ -24,6 +24,7 @@ class RVCCfg(BaseModel):
     f0method: Literal["rmvpe", "fcpe", "pm"] = "rmvpe"
     threshold: float = -60
     rms_mix_rate: float = 0.0
+    denoise: bool = False                     # 輸入降噪（TorchGate）：介面上的開關，存在 prefs.json
 
 
 class AudioCfg(BaseModel):

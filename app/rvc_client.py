@@ -132,6 +132,7 @@ class RVCClient:
             "block_time": self.cfg.block_time, "crossfade_time": self.cfg.crossfade_time,
             "extra_time": self.cfg.extra_time, "f0method": self.cfg.f0method,
             "threshold": self.cfg.threshold, "rms_mix_rate": self.cfg.rms_mix_rate,
+            "denoise": bool(getattr(self.cfg, "denoise", False)),
             **voice.rvc,
         }
         self.info = self._request("load", params)

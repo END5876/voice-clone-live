@@ -31,3 +31,6 @@ desktop.ini
 *.log
 # 開發筆記（含個人環境），只留本機
 CLAUDE.md
+
+# 本機開發紀錄（CLAUDE.md 的完整舊版，含真實聲音名稱）
+docs/local/

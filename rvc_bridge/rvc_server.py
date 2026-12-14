@@ -37,6 +37,7 @@ DEFAULTS = {
     "f0method": "rmvpe",   # rmvpe | fcpe | pm
     "threshold": -60,      # dB，-60 = 關閉靜音門檻
     "rms_mix_rate": 0.0,   # 0 = 完全跟隨你的音量起伏，1 = 用模型自己的
+    "denoise": False,      # 輸入降噪（官方 GUI 的 TorchGate）：推論前先壓掉麥克風底噪，多一個交叉淡化的延遲（50 ms）
     "block_time": 0.25,
     "crossfade_time": 0.05,
     "extra_time": 2.5,
@@ -48,7 +49,9 @@ UVR_AGG = 10                        # 人聲提取激進程度（WebUI 預設）
 PRE_SR = 44100                      # 剪片段、去背景聲用的取樣率（UVR5 模型吃 44.1 kHz）
 PROTECT = 0.33           # 保護子音與呼吸聲（官方 WebUI 預設）
 FILTER_RADIUS = 3        # 音高中值濾波（官方 WebUI 預設）
-HOT_KEYS = {"pitch", "formant", "index_rate", "f0method", "threshold", "rms_mix_rate"}
+HOT_KEYS = {"pitch", "formant", "index_rate", "f0method", "threshold", "rms_mix_rate", "denoise"}
+NOISE_WIN, NOISE_PART = 800, 4  # 底噪參考：0.05 秒一段，拿最安靜的四分之一
+DENOISE_DECREASE = 0.9   # 官方 GUI 的 prop_decrease：底噪壓掉九成，不壓到全靜音（聽起來比較自然）
 BUFFER_KEYS = {"block_time", "crossfade_time", "extra_time", "out_sr"}
 
 
@@ -158,7 +161,7 @@ def _shim_index(rvc):
 
 
 class Engine:
-    def __init__(self, rvc_dir: str, rvc_module=None, config=None, offline=None):
+    def __init__(self, rvc_dir: str, rvc_module=None, config=None, offline=None, denoiser=None):
         import torch
 
         self.torch = torch
@@ -178,6 +181,8 @@ class Engine:
                     from tools import rvc_for_realtime as rvc_module  # 舊版（1006）
         self.rvc_mod = rvc_module
         self.offline = offline        # 音檔轉換用的官方整段推論（Pipeline）；None = 用到時再 import
+        self.denoiser = denoiser      # 輸入降噪：denoiser(sr, n_fft) → (x[1, n], xn[1, m]) → [1, n]；None = 官方 TorchGate
+        self.tg = None
         self._pipe = self._pipe_owner = None
         self.rvc = None
         self.p = dict(DEFAULTS)
@@ -259,6 +264,17 @@ class Engine:
         self.fade_in_window = torch.sin(0.5 * np.pi * torch.linspace(
             0.0, 1.0, steps=self.sola_buffer_frame, device=dev, dtype=torch.float32)) ** 2
         self.fade_out_window = 1 - self.fade_in_window
+        # 輸入降噪：我們收到的就是 16 kHz，直接在 16 kHz 上做（官方 GUI 先在裝置取樣率降噪再降到 16 kHz）。
+        # 每塊多拿前面 2 格（20 ms）給 STFT 暖身、多拿一段交叉淡化，跟上一塊的尾巴接起來，所以會晚 cf16 個取樣
+        self.cf16 = 160 * self.crossfade_frame // zc
+        self.raw16 = torch.zeros_like(self.in16)          # 原始的輸入（降噪看的是它，不是降噪過的）
+        self.nr_buffer = torch.zeros(self.cf16, device=dev, dtype=torch.float32)
+        self.nr_fade_in = torch.sin(0.5 * np.pi * torch.linspace(
+            0.0, 1.0, steps=self.cf16, device=dev, dtype=torch.float32)) ** 2
+        self.nr_fade_out = 1 - self.nr_fade_in
+        self.tg = None
+        if self.p.get("denoise"):
+            self._ensure_denoiser()
         # 舊版 tools/rvc_for_realtime.py（例如 RVC1006 整合包）：音高快取由呼叫端管理，照它自己的 gui_v1.py 準備
         self.legacy = "cache_pitch" in inspect.signature(self.rvc.infer).parameters
         if self.legacy:
@@ -272,7 +288,7 @@ class Engine:
         self.reset()
 
     def reset(self):
-        for t in (self.input_wav, self.in16, self.sola_buffer):
+        for t in (self.input_wav, self.in16, self.sola_buffer, self.raw16, self.nr_buffer):
             t.zero_()
         for name in ("cache_pitch", "cache_pitchf"):
             if hasattr(self.rvc, name):
@@ -287,6 +303,30 @@ class Engine:
             self.process(x)
         self.reset()
 
+    def _ensure_denoiser(self):
+        if self.tg is not None:
+            return
+        if self.denoiser is not None:
+            self.tg = self.denoiser(16000, 4 * 160)
+        else:
+            from tools.torchgate import TorchGate     # 在 RVC 資料夾裡（官方 GUI 也是用它）
+            self.tg = TorchGate(sr=16000, n_fft=4 * 160, prop_decrease=DENOISE_DECREASE).to(self.device)
+
+    def _noise_ref(self):
+        """底噪的參考：輸入緩衝（約 2.8 秒）切成 0.1 秒一段，拿最安靜的三分之一。
+        官方 GUI 是整個緩衝都拿去當參考，裡面有講話時會把底噪估太高、連人聲一起壓（實測音節小 9 dB）；
+        只拿安靜的段落，底噪一樣壓掉約 19 dB，人聲幾乎不變。完全是 0 的段落（剛開始、靜音門檻切掉的）不算；
+        一直講話沒有停頓時就跟官方的做法差不多。"""
+        w = NOISE_WIN
+        r = self.raw16[: self.raw16.shape[0] // w * w].view(-1, w)
+        e = (r * r).mean(dim=1)
+        live = (e > 1e-10).nonzero().flatten()
+        if live.numel() < 3:
+            return self.raw16.unsqueeze(0)
+        k = max(3, live.numel() // NOISE_PART)
+        pick = live[self.torch.topk(e[live], k, largest=False).indices].sort().values
+        return r[pick].reshape(1, -1)
+
     # ---------- 參數熱更新 ----------
     def set_params(self, params: dict) -> dict:
         changed_buffers = False
@@ -300,6 +340,11 @@ class Engine:
                 self.rvc.change_key(v)
             elif k == "formant" and hasattr(self.rvc, "change_formant"):
                 self.rvc.change_formant(v)
+            elif k == "denoise":
+                self.p[k] = bool(v)
+                if v and self.rvc is not None:
+                    self._ensure_denoiser()
+                    self.nr_buffer.zero_()
             elif k == "index_rate":
                 self.rvc.change_index_rate(v)
                 _shim_index(self.rvc)    # 從 0 調上來時會重新讀索引
@@ -445,6 +490,18 @@ class Engine:
             db = 20 * np.log10(np.sqrt((frames ** 2).mean(axis=1)) + 1e-8)
             frames[db < self.p["threshold"]] = 0
         t = torch.from_numpy(x).to(self.device)
+        self.raw16[:-B16] = self.raw16[B16:].clone()
+        self.raw16[-B16:] = t
+        if self.p["denoise"] and self.tg is not None:
+            # 只處理最新一塊（＋前面的暖身、交叉淡化）；底噪的參考用緩衝裡最安靜的那幾段（見 _noise_ref）
+            cf = self.cf16
+            seg = self.raw16[-(cf + B16 + 320):]
+            den = self.tg(seg.unsqueeze(0), self._noise_ref())[0, 320:].clone()
+            if cf:
+                den[:cf] *= self.nr_fade_in
+                den[:cf] += self.nr_buffer * self.nr_fade_out
+                self.nr_buffer[:] = den[-cf:]
+            t = den[:B16]
         self.in16[:-B16] = self.in16[B16:].clone()
         self.in16[-B16:] = t
         up = self.res_up(self.in16[-B16 - 320:])[2 * zc: 2 * zc + bf]

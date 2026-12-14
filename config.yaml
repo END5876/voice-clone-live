@@ -75,6 +75,7 @@ rvc:
   f0method: rmvpe                          # rmvpe | fcpe | pm
   threshold: -60                           # 靜音門檻 dB，-60 = 關閉
   rms_mix_rate: 0.0                        # 0 = 音量跟隨你的起伏，1 = 用模型的音量
+  denoise: false                           # 輸入降噪（介面上的「降低麥克風雜音」，改了會記在 data\prefs.json）
   # 預設音高、索引比例寫在各聲音的 voice.yaml 的 rvc: 區段
 
 hotkeys:

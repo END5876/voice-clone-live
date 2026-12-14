@@ -3,6 +3,7 @@
 RVC 部分用真的 rvc_bridge/rvc_server.py + 假模型（tests/fake_rvc.py，原音輸出），
 透過真的 TCP 連線，驗證區塊切割、緩衝、交叉淡化到播放器的整條路。需要 torch + torchaudio。
 """
+import json
 import socket
 import sys
 import threading
@@ -11,6 +12,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import torch
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tests"), str(ROOT / "rvc_bridge")]
@@ -43,7 +45,7 @@ def free_port():
 def rvc_port(tmp_path_factory):
     port = free_port()
     engine = rvc_server.Engine(str(tmp_path_factory.mktemp("rvc")), rvc_module=fake_rvc.module, config=fake_rvc.config,
-                               offline=fake_rvc.offline)
+                               offline=fake_rvc.offline, denoiser=fake_rvc.denoiser)
     threading.Thread(target=rvc_server.serve, args=(engine, "127.0.0.1", port), daemon=True).start()
     for _ in range(50):
         try:
@@ -662,6 +664,84 @@ def test_legacy_rvc_api_gives_continuous_audio(tmp_path):
     assert np.abs(np.diff(seg)).max() < 0.4 * 2 * np.pi * 220 / 48000 * 1.1, "區塊交界有爆音"
     assert np.sqrt(np.mean(seg ** 2)) == pytest.approx(0.4 / np.sqrt(2), rel=0.05)
     assert set(engine.rvc.f0_methods) == {"rmvpe"}          # 舊版沒有 fcpe，自動改用 rmvpe
+
+
+def test_input_denoise_keeps_blocks_continuous(tmp_path):
+    """輸入降噪（TorchGate）：16 kHz 上處理最新一塊＋交叉淡化，接縫不能有爆音；關掉、打開都不能出錯。"""
+    gains = []
+
+    def denoiser(sr, n_fft):
+        assert (sr, n_fft) == (16000, 640), "照官方 GUI：n_fft = 4 × 10 ms"
+        g = fake_rvc.Gate(sr, n_fft, gain=0.5)
+        gains.append(g)
+        return g
+
+    engine = rvc_server.Engine(str(tmp_path), rvc_module=fake_rvc.module, config=fake_rvc.config, denoiser=denoiser)
+    pth = tmp_path / "m.pth"
+    pth.write_bytes(b"x")
+    engine.load({"pth": str(pth), "out_sr": 48000, "block_time": 0.2})
+    assert engine.tg is None and not gains, "沒打開就不載入降噪"
+    x = np.concatenate(sine_frames(6.0))
+    B = engine.block16
+
+    def run(sig):
+        return np.concatenate([engine.process(sig[i:i + B]) for i in range(0, len(sig) - B + 1, B)])
+
+    max_step = 0.4 * 2 * np.pi * 220 / 48000 * 1.1
+    engine.set_params({"denoise": True})
+    assert len(gains) == 1 and engine.p["denoise"] is True
+    y = run(x)
+    seg = y[len(y) // 2:]
+    assert np.abs(np.diff(seg)).max() < max_step * 0.5 + 1e-4, "降噪後區塊交界有爆音"
+    assert np.sqrt(np.mean(seg ** 2)) == pytest.approx(0.2 / np.sqrt(2), rel=0.05), "降噪的結果要真的送進推論"
+    cf, call = engine.cf16, gains[0].calls[-1]
+    assert call[0] == (1, cf + B + 320), "只處理最新一塊（＋暖身、交叉淡化）"
+    assert call[1][1] % rvc_server.NOISE_WIN == 0 and call[1][1] < engine.raw16.shape[0] // 3, "底噪參考只拿安靜的段落"
+
+    # 底噪參考：最安靜的那幾段；完全是 0 的（剛開始、靜音門檻切掉的）不算；都是 0 就用整段
+    W, n = rvc_server.NOISE_WIN, engine.raw16.shape[0] // rvc_server.NOISE_WIN
+    loud = torch.ones(n)
+    loud[[3, 7, 11, 15]] = 0.01                              # 安靜的段落
+    loud[[0, 1]] = 0                                         # 完全是 0
+    engine.raw16.zero_()
+    engine.raw16[: n * W] = (loud.repeat_interleave(W) * torch.sin(torch.arange(n * W) * 0.3)).float()
+    ref = engine._noise_ref()[0]
+    k = max(3, (n - 2) // rvc_server.NOISE_PART)
+    peaks = ref.view(-1, W).abs().max(dim=1).values
+    assert ref.shape[0] == k * W and int((peaks < 0.011).sum()) == 4, "最安靜的四段都要在裡面"
+    assert bool((peaks > 0).all()), "完全是 0 的段落不算"
+    engine.raw16.zero_()
+    assert engine._noise_ref().shape[1] == engine.raw16.shape[0]
+
+    engine.set_params({"denoise": False})
+    y = run(x)
+    seg = y[len(y) // 2:]
+    assert np.sqrt(np.mean(seg ** 2)) == pytest.approx(0.4 / np.sqrt(2), rel=0.05), "關掉就是原音"
+    engine.set_params({"denoise": True})
+    assert len(gains) == 1, "降噪模型只建一次"
+    engine.set_params({"block_time": 0.25})
+    assert len(gains) == 2 and engine.tg is gains[1], "換區塊長度重建緩衝時降噪照樣開著"
+    run(x[: B * 3])
+
+
+def test_denoise_setting_is_remembered_and_sent(voice_dir, tmp_path, tts_url, rvc_port):
+    ctrl, player, events = make_ctrl(voice_dir, tmp_path, tts_url, rvc_port, default="bob")
+    ctrl.prefs_path = tmp_path / "prefs.json"
+    assert ctrl.snapshot()["settings"]["denoise"] is False
+    ctrl.set_mode("rvc")
+    assert ctrl.wait_idle() and ctrl.rvc.info["params"]["denoise"] is False
+    ctrl.update_settings({"denoise": True})
+    assert ctrl.wait_idle() and ctrl.rvc.info["params"]["denoise"] is True, "開著的引擎馬上套用"
+    assert json.loads(ctrl.prefs_path.read_text(encoding="utf-8"))["denoise"] is True
+
+    ctrl2, *_ = make_ctrl(voice_dir, tmp_path, tts_url, rvc_port, default="carol")
+    ctrl2.prefs_path = ctrl.prefs_path
+    ctrl2.load_prefs()
+    assert ctrl2.snapshot()["settings"]["denoise"] is True, "下次開啟記得"
+    ctrl2.set_mode("rvc")
+    assert ctrl2.wait_idle() and ctrl2.rvc.info["params"]["denoise"] is True, "載入聲音時一起送過去"
+    ctrl2.update_settings({"denoise": False})
+    assert ctrl2.wait_idle()
 
 
 def test_monitor_toggle_is_remembered(voice_dir, tmp_path, tts_url, rvc_port):

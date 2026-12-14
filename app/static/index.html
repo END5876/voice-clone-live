@@ -842,6 +842,10 @@ ul.su-tips{margin:0;padding-left:20px;color:var(--text-2);display:grid;gap:4px}
           <input id="r-th" type="range" data-key="threshold" min="-60" max="-20" step="1" data-unit="dB">
           <div class="note">調高可濾掉鍵盤聲，−60 是關閉</div>
         </div>
+        <div class="switch"><span id="l-denoise">降低麥克風雜音</span>
+          <button class="toggle" data-toggle="denoise" role="switch" aria-labelledby="l-denoise"></button>
+          <div class="note">風扇、冷氣這類一直在的底噪，變聲後會變成怪聲；打開會先壓掉，多 0.05 秒延遲</div>
+        </div>
       </div>
       <details class="more">
         <summary>進階</summary>

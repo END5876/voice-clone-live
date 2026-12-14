@@ -124,3 +124,20 @@ class Pipeline:
 
 
 offline = types.SimpleNamespace(Pipeline=Pipeline, decode=_decode, uvr=_uvr)
+
+
+class Gate:
+    """假的輸入降噪（代替官方 TorchGate）：整段乘上 gain，記下收到的形狀。"""
+    made = []
+
+    def __init__(self, sr, n_fft, gain=1.0):
+        self.sr, self.n_fft, self.gain, self.calls = sr, n_fft, gain, []
+        Gate.made.append(self)
+
+    def __call__(self, x, xn):
+        self.calls.append((tuple(x.shape), tuple(xn.shape)))
+        return x * self.gain
+
+
+def denoiser(sr, n_fft):
+    return Gate(sr, n_fft)

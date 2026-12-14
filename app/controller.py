@@ -35,7 +35,7 @@ MODES = ("clone", "rvc")
 MODE_NAMES = {"clone": "語音克隆", "rvc": "即時變聲"}
 NO_CLONE = "這個版本只有即時變聲，沒有語音克隆"
 RVC_VOICE_KEYS = {"pitch", "formant", "index_rate"}
-RVC_GLOBAL_KEYS = {"f0method", "threshold", "rms_mix_rate", "block_time"}
+RVC_GLOBAL_KEYS = {"f0method", "threshold", "rms_mix_rate", "block_time", "denoise"}
 # 說的語言：同時決定 Whisper 辨識語言與 GPT-SoVITS 的 text_lang（zh、ja 在 GPT-SoVITS 裡可以夾英文）
 LANGUAGES = ("zh", "en", "ja", "ko", "yue", "auto")
 OUTPUTS = ("live", "file")     # 即時播放 / 存成音檔
@@ -172,6 +172,7 @@ class Controller(SoundboardMixin, TakesMixin, DevicesMixin, HotkeysMixin):
                 "f0method": c.rvc.f0method,
                 "threshold": c.rvc.threshold,
                 "rms_mix_rate": c.rvc.rms_mix_rate,
+                "denoise": c.rvc.denoise,
                 "block_time": c.rvc.block_time,
                 "output": self.output,
                 "monitor": getattr(self.player, "monitor", None) is not None,
@@ -742,6 +743,10 @@ class Controller(SoundboardMixin, TakesMixin, DevicesMixin, HotkeysMixin):
                 self.set_output(val)
             elif k in ("input_device", "output_device", "monitor_device"):
                 self._set_device(k, val or None)
+            elif k == "denoise":                   # 麥克風的事，跟聲音無關：記住
+                c.rvc.denoise = bool(val)
+                rvc_params[k] = c.rvc.denoise
+                self._save_prefs()
             elif k in RVC_GLOBAL_KEYS:
                 setattr(c.rvc, k, val if k == "f0method" else float(val))
                 rvc_params[k] = getattr(c.rvc, k)
@@ -782,6 +787,8 @@ class Controller(SoundboardMixin, TakesMixin, DevicesMixin, HotkeysMixin):
             self.player.monitor_device = p["monitor_device"]
         if p.get("language") in LANGUAGES:
             self.set_language(p["language"])
+        if "denoise" in p:
+            self.cfg.rvc.denoise = bool(p["denoise"])
         if p.get("monitor"):
             try:
                 self.player.set_monitor(True)
@@ -799,6 +806,7 @@ class Controller(SoundboardMixin, TakesMixin, DevicesMixin, HotkeysMixin):
                      "auto_level": getattr(self.player, "auto_level", True),
                      "output_device": getattr(self.player, "output_choice", "auto"),
                      "language": self.cfg.tts.text_lang, "setup_done": self.setup_done,
+                     "denoise": self.cfg.rvc.denoise,
                      "hotkeys": self.global_hotkeys()})
         if self.capture is not None:
             data["input_device"] = self.capture.choice
