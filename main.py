@@ -213,6 +213,8 @@ def _main():
     ctrl.run_dispatcher(capture.frames)
     for msg in startup_errors:
         ctrl.log("error", msg)
+    if not args.voice:                             # 指定了聲音就是要變聲
+        ctrl.start_raw()                           # 一定要在 set_mode 之前：變聲不會先漏出去
     mode = args.mode or cfg.app.default_mode
     ctrl.set_mode(mode if clone_ok else "rvc")
     ctrl.load_prefs()

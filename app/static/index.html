@@ -2506,6 +2506,7 @@ async function suListen(on){
   if(on){
     W.prevMon = {monitor: !!S.settings.monitor, monitor_device: S.settings.monitor_device || "default"};
     W.listen = true; W.play = "asked"; setupUI();
+    if(S.raw) await api("/api/raw", {on: false});     // 剛打開時是原始聲音，這裡要聽的是變聲
     const j = await api("/api/settings", {monitor_device: W.out});
     if(j?.ok) await api("/api/settings", {monitor: true});
     else { W.listen = false; W.play = "idle"; setupUI(); }

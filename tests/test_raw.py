@@ -130,6 +130,37 @@ def test_raw_errors_and_device_change(voice_dir, tmp_path, tts_url, rvc_port):
     assert any("原始聲音關掉了" in e.get("text", "") for e in events)
 
 
+def test_start_raw_on_launch(voice_dir, tmp_path, tts_url, rvc_port):
+    """程式剛打開先是原始聲音，引擎照樣在背景載入；選聲音才變聲。"""
+    ctrl, _, _ = _ctrl(voice_dir, tmp_path, tts_url, rvc_port)
+    ctrl.start_raw()
+    ctrl.set_mode("rvc")
+    ctrl.load_prefs()
+    assert ctrl.wait_idle() and ctrl.rvc.ready
+    assert ctrl.raw and len(FakePass.opened) == 1
+    ctrl.select_voice(ctrl.voices.current_key)
+    assert not ctrl.raw and FakePass.opened[0].closed
+
+
+def test_start_raw_without_microphone(voice_dir, tmp_path, tts_url, rvc_port):
+    ctrl, _, events = _ctrl(voice_dir, tmp_path, tts_url, rvc_port)
+    ctrl.capture._stream = None                  # 沒插麥克風：維持原始聲音，換到有的麥克風就接上
+    ctrl.start_raw()
+    assert ctrl.raw and not FakePass.opened
+    ctrl.capture._stream = object()
+    ctrl.update_settings({"input_device": "別的麥克風"})
+    assert ctrl.raw and FakePass.opened[-1].device == 5
+
+    ctrl.set_raw(False)
+
+    def broken(device, player):
+        raise RuntimeError("Invalid device")
+    ctrl.passthrough_factory = broken            # 有麥克風但打不開：退回變聲並說明
+    ctrl.start_raw()
+    assert not ctrl.raw
+    assert any("沒辦法用原始聲音" in e.get("text", "") for e in events)
+
+
 def test_raw_api_and_hotkey(voice_dir, tmp_path, tts_url, rvc_port):
     import main
     from fastapi.testclient import TestClient

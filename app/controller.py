@@ -81,7 +81,7 @@ class Controller(SoundboardMixin, TakesMixin, DevicesMixin, HotkeysMixin):
         self.takes = takes                          # 「存成音檔」產生的檔案（SoundBank，data/takes）；None = 不存
         self.output = "live"                        # live = 即時播放、file = 存成音檔（不記住，重開回到即時播放）
         self.takes_pending = 0                      # 錄好、還在轉換的段數
-        self.raw = False                            # 原始聲音：麥克風原音直接送出去（不記住，重開回到變聲）
+        self.raw = False                            # 原始聲音：麥克風原音直接送出去（不記住，main.py 每次啟動都打開）
         self._raw = None                            # 開著時的收音串流（audio_io.Passthrough）
         self.passthrough_factory = None             # 測試時換成假的；None = audio_io.Passthrough
         self._dev_lock = threading.RLock()          # 換裝置、插拔後重新打開裝置，一次一個

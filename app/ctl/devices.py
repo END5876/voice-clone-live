@@ -34,6 +34,18 @@ class DevicesMixin:
                 self.log("info", f"改回{v.name}的聲音" if v else "關掉原始聲音")
         self.push_state()
 
+    def start_raw(self):
+        """程式剛打開：先用原始聲音，選了聲音才變聲。還沒插麥克風的話先維持開著，插上（rescan_devices）或
+        換麥克風（_reopen_raw）時就會接上；有麥克風卻打不開才退回變聲。"""
+        try:
+            self.set_raw(True)
+        except ValueError as e:
+            if self.capture is None or getattr(self.capture, "_stream", True) is None:
+                self.raw = True                 # 找不到麥克風的錯誤 main.py 已經提示過了
+            else:
+                self.log("error", f"沒辦法用原始聲音，現在是變聲：{e}")
+            self.push_state()
+
     def toggle_raw(self):
         self.set_raw(not self.raw)
 
