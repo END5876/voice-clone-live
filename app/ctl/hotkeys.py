@@ -69,6 +69,22 @@ class HotkeysMixin:
                 traceback.print_exc()
         self.push_state()
 
+    def set_hotkeys_enabled(self, on: bool):
+        """全部開啟或停用快捷鍵（包含按住說話鍵；介面上的按鈕照樣能用）。"""
+        on = bool(on)
+        changed = on != self.hotkeys_enabled
+        self.hotkeys_enabled = on
+        self.segmenter.hotkeys_enabled = on
+        if changed:
+            self._save_prefs()
+            if self.on_hotkeys_changed:
+                try:
+                    self.on_hotkeys_changed()
+                except Exception:  # noqa: BLE001
+                    traceback.print_exc()
+            self.log("info", "已開啟全部快捷鍵" if on else "已停用全部快捷鍵")
+            self.push_state()
+
     def pause_hotkeys(self, on: bool):
         """錄新快捷鍵時先停用全部快捷鍵；網頁關掉沒通知的話 20 秒後自己恢復。"""
         self._hotkeys_paused_until = time.monotonic() + 20 if on else 0.0

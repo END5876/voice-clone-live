@@ -359,6 +359,8 @@ class Hotkeys:
                 except (KeyError, ValueError):
                     pass
             self.handles = []
+            if not getattr(self.ctrl, "hotkeys_enabled", True):
+                return
             hk = self.cfg
             used = {self.ctrl.cfg.segmenter.ptt_key: "按住說話"}
             for name, fn, label in (("cancel", self.ctrl.cancel, "停止播放"),
@@ -391,7 +393,7 @@ class Hotkeys:
 def _safe(fn, ctrl):
     """快捷鍵觸發的錯誤（例如這個聲音沒有目前模式的素材）顯示在介面上，不要讓執行緒噴錯。"""
     def run(*a):
-        if ctrl.hotkeys_paused:            # 介面上正在錄新的快捷鍵
+        if not getattr(ctrl, "hotkeys_enabled", True) or ctrl.hotkeys_paused:   # 快捷鍵已停用，或介面上正在錄新的快捷鍵
             return
         try:
             fn(*a)

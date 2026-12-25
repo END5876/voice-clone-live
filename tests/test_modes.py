@@ -1019,6 +1019,76 @@ def test_hotkey_api_and_pause(voice_dir, tmp_path, tts_url, rvc_port):
     assert client.post("/api/hotkey/pause", json={"on": False}).json()["ok"] and not ctrl.hotkeys_paused
 
 
+def test_hotkeys_enable_disable_all(voice_dir, tmp_path, tts_url, rvc_port):
+    import main
+    from fastapi.testclient import TestClient
+
+    from app.web import EventHub, create_app
+
+    class FakeKB:
+        def __init__(self):
+            self.keys = {}
+            self.removed = []
+            self.pressed = False
+
+        def add_hotkey(self, key, fn, args=()):
+            self.keys[key] = (fn, args)
+            return key
+
+        def remove_hotkey(self, h):
+            self.removed.append(h)
+            self.keys.pop(h, None)
+
+        def is_pressed(self, _key):
+            return self.pressed
+
+    ctrl, _, _ = make_ctrl(voice_dir, tmp_path, tts_url, rvc_port)
+    ctrl.prefs_path = tmp_path / "prefs.json"
+    kb = FakeKB()
+    hk = main.Hotkeys(ctrl, ctrl.cfg.hotkeys)
+    hk.kb = kb
+    hk.register_all()
+    ctrl.on_hotkeys_changed = hk.register_all
+    ctrl.segmenter._keyboard = kb
+    client = TestClient(create_app(ctrl, EventHub()))
+
+    assert ctrl.snapshot()["settings"]["hotkeys_enabled"] is True
+    assert kb.keys and hk.handles
+    saved_fn, saved_args = kb.keys[ctrl.cfg.hotkeys.next_voice]
+    kb.pressed = True
+    assert ctrl.segmenter._key_pressed() is True
+
+    # 停用全部快捷鍵：移除註冊、按住說話鍵失效、介面按鈕仍有效、callback 也不執行
+    assert client.post("/api/settings", json={"hotkeys_enabled": False}).json()["ok"]
+    assert ctrl.snapshot()["settings"]["hotkeys_enabled"] is False
+    assert hk.handles == [] and kb.keys == {} and kb.removed
+    assert ctrl.segmenter._key_pressed() is False
+    ctrl.segmenter.ui_pressed.set()
+    assert ctrl.segmenter._key_pressed() is True
+    ctrl.segmenter.ui_pressed.clear()
+    before_voice = ctrl.voices.current_key
+    saved_fn(*saved_args)
+    assert ctrl.voices.current_key == before_voice
+
+    # 停用中錄新鍵結束或改鍵，不會自己恢復啟用
+    assert client.post("/api/hotkey/pause", json={"on": True}).json()["ok"]
+    assert client.post("/api/hotkey/pause", json={"on": False}).json()["ok"]
+    assert client.post("/api/hotkey", json={"target": "voice:bob", "key": "f7"}).json()["ok"]
+    assert ctrl.hotkeys_enabled is False and kb.keys == {}
+
+    # 記住在 prefs.json，重開後維持停用
+    ctrl2, _, _ = make_ctrl(voice_dir, tmp_path, tts_url, rvc_port)
+    ctrl2.prefs_path = tmp_path / "prefs.json"
+    ctrl2.load_prefs()
+    assert ctrl2.hotkeys_enabled is False and ctrl2.segmenter.hotkeys_enabled is False
+
+    # 重新開啟：全部重新註冊（含剛改的 F7），按住說話鍵恢復
+    assert client.post("/api/settings", json={"hotkeys_enabled": True}).json()["ok"]
+    assert ctrl.snapshot()["settings"]["hotkeys_enabled"] is True
+    assert "f7" in kb.keys and ctrl.cfg.hotkeys.next_voice in kb.keys
+    assert ctrl.segmenter._key_pressed() is True
+
+
 # ---------------- 只有即時變聲的版本 ----------------
 def test_clone_installed_detection(tmp_path):
     from app.engines import clone_installed

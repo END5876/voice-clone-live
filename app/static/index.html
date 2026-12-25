@@ -397,6 +397,10 @@ details.more[open] summary{margin-bottom:8px}
 .keys .k-hint{font-size:12.5px;color:var(--text-3);text-align:right}
 .keys-hd{font-size:12.5px;color:var(--text-3);padding:10px 14px 4px}
 .keys-note{padding:6px 14px 4px}
+.hk-sum-state{margin-left:auto;margin-right:10px;font-size:12.5px;color:var(--text-3)}
+.hk-switch{padding:2px 14px 10px}
+.hk-list.dim{opacity:.5}
+body.hk-off .friend kbd,body.hk-off #raw-key{opacity:.4}
 @media (pointer:coarse){.kbtn{min-height:44px}}
 
 /* ---------- 提示條 ---------- */
@@ -866,11 +870,17 @@ ul.su-tips{margin:0;padding-left:20px;color:var(--text-2);display:grid;gap:4px}
     </div>
 
     <details class="more" id="hk-more">
-      <summary>快捷鍵</summary>
-      <div class="keys" id="keys"></div>
-      <div class="keys-hd" id="keys-voice-hd">聲音</div>
-      <div class="keys" id="keys-voice"></div>
-      <div class="note keys-note">點一下按鍵，再按想換成的鍵</div>
+      <summary>快捷鍵<span class="hk-sum-state" id="hk-sum-state" hidden>已停用</span></summary>
+      <div class="switch hk-switch"><span id="l-hk-en">啟用全部快捷鍵</span>
+        <button class="toggle" data-toggle="hotkeys_enabled" role="switch" aria-labelledby="l-hk-en"></button>
+        <div class="note" id="hk-en-note"></div>
+      </div>
+      <div class="hk-list" id="hk-list">
+        <div class="keys" id="keys"></div>
+        <div class="keys-hd" id="keys-voice-hd">聲音</div>
+        <div class="keys" id="keys-voice"></div>
+        <div class="note keys-note">點一下按鍵，再按想換成的鍵</div>
+      </div>
     </details>
     <div class="card-foot"><button class="btn-text" id="setup-again">重新跑一次設定引導</button> <button class="btn-text" id="report" title="把紀錄、設定、電腦資訊打包成一個檔案，傳給提供程式的人（沒有聲音檔）">回報問題</button></div>
     <div class="card-foot" id="ver-row" hidden><span class="note" id="ver"></span> <button class="btn-text" id="up-check">檢查更新</button></div>
@@ -1111,6 +1121,12 @@ function render(){
   $("#f-index").classList.toggle("dim", !idxOk);
   $("#index-note").textContent = idxOk ? "越高越像他，但咬字可能變糊" : "沒有 added 開頭的 .index 檔，這項不會生效";
 
+  const hkOff = st.hotkeys_enabled === false;
+  document.body.classList.toggle("hk-off", hkOff);
+  $("#hk-sum-state").hidden = !hkOff;
+  $("#hk-list").classList.toggle("dim", hkOff);
+  $("#hk-en-note").textContent = hkOff ? "已停用全部快捷鍵（含按住說話），介面上的按鈕照樣能用" : "";
+
   renderKeys();
 
   const ri = S.rvc_info || {};
@@ -1196,12 +1212,24 @@ function recStart(target){
   if(REC === target){ recStop(); return; }
   REC = target; recMods = ""; delete HKERR[target];
   fetch("/api/hotkey/pause", {method:"POST", headers:{"Content-Type":"application/json"}, body:'{"on":true}'}).catch(() => {});
+  const hkOff = st.hotkeys_enabled === false;
+  document.body.classList.toggle("hk-off", hkOff);
+  $("#hk-sum-state").hidden = !hkOff;
+  $("#hk-list").classList.toggle("dim", hkOff);
+  $("#hk-en-note").textContent = hkOff ? "已停用全部快捷鍵（含按住說話），介面上的按鈕照樣能用" : "";
+
   renderKeys();
 }
 function recStop(){
   if(!REC) return;
   REC = null; recMods = "";
   fetch("/api/hotkey/pause", {method:"POST", headers:{"Content-Type":"application/json"}, body:'{"on":false}'}).catch(() => {});
+  const hkOff = st.hotkeys_enabled === false;
+  document.body.classList.toggle("hk-off", hkOff);
+  $("#hk-sum-state").hidden = !hkOff;
+  $("#hk-list").classList.toggle("dim", hkOff);
+  $("#hk-en-note").textContent = hkOff ? "已停用全部快捷鍵（含按住說話），介面上的按鈕照樣能用" : "";
+
   renderKeys();
 }
 const MOD = {Control:"ctrl", Shift:"shift", Alt:"alt"};
@@ -1226,6 +1254,12 @@ function recSave(key){
     .then(r => r.json()).then(j => { if(j.ok) delete HKERR[target]; else HKERR[target] = j.error || "沒有改成功，再試一次"; })
     .catch(() => { HKERR[target] = "連不到變聲裊器，確認程式還開著"; })
     .finally(() => { fetch("/api/hotkey/pause", {method:"POST", headers:{"Content-Type":"application/json"}, body:'{"on":false}'}).catch(() => {}); keysHtml = ""; renderKeys(); });
+  const hkOff = st.hotkeys_enabled === false;
+  document.body.classList.toggle("hk-off", hkOff);
+  $("#hk-sum-state").hidden = !hkOff;
+  $("#hk-list").classList.toggle("dim", hkOff);
+  $("#hk-en-note").textContent = hkOff ? "已停用全部快捷鍵（含按住說話），介面上的按鈕照樣能用" : "";
+
   renderKeys();
 }
 addEventListener("keydown", e => {
@@ -1268,12 +1302,14 @@ function setStatus(st){
   const v = cur(), name = v ? v.name : "他", seg = S && S.settings.segmenter_mode;
   if(S && !v && st !== "loading" && st !== "error"){ $("#foot").textContent = "先在「聲音」匯入一個聲音"; return; }
   const key = keyLabel(S ? S.settings.ptt_key : "caps lock");
+  const hkOn = !S || S.settings.hotkeys_enabled !== false;
   recUI();
   if(S && S.settings.output === "file"){
     const rvc = S.mode === "rvc";
     const t = {
-      idle: rvc ? `按「開始錄音」或按住 ${key}，錄完轉成${name}的聲音`
-        : seg === "vad" ? "直接講話，停頓一下就存成音檔" : `按住 ${key} 說話或打字，唸好的存成音檔`,
+      idle: rvc ? (hkOn ? `按「開始錄音」或按住 ${key}，錄完轉成${name}的聲音` : `按「開始錄音」，錄完轉成${name}的聲音`)
+        : seg === "vad" ? "直接講話，停頓一下就存成音檔"
+        : (hkOn ? `按住 ${key} 說話或打字，唸好的存成音檔` : "按住按鈕說話或打字，唸好的存成音檔"),
       recording: rvc ? (recOn ? "錄音中，按「停止」就轉換" : "錄音中，放開就轉換") : "錄音中，放開就送出",
       transcribing: "聽你剛剛說了什麼…",
       speaking: `正在用${name}的聲音產生音檔…`,
@@ -1281,7 +1317,7 @@ function setStatus(st){
     if(t){ $("#foot").textContent = t; return; }
   }
   $("#foot").textContent = {
-    idle: seg === "vad" ? "直接講話，停頓一下就會送出" : `按住 ${key} 或下面的按鈕說話`,
+    idle: seg === "vad" ? "直接講話，停頓一下就會送出" : (hkOn ? `按住 ${key} 或下面的按鈕說話` : "按住下面的按鈕說話"),
     recording: "錄音中，放開就送出",
     transcribing: "聽你剛剛說了什麼…",
     speaking: `正在用${name}的聲音說話`,

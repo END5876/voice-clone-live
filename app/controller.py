@@ -60,6 +60,7 @@ class Controller(SoundboardMixin, TakesMixin, DevicesMixin, HotkeysMixin):
         self.engines = engines or {}               # {"gsv": Engine, "rvc": Engine}，沒有就走手動 .bat
         self.on_voices_changed = None              # main.py 用來重新註冊快捷鍵
         self.on_hotkeys_changed = None             # 介面上改了快捷鍵時，main.py 全部重新註冊
+        self.hotkeys_enabled = True                # 全部快捷鍵開關（存在 prefs.json）
         self._hotkeys_paused_until = 0.0           # 介面上正在錄新的快捷鍵時暫停，不然按下去就觸發了
         self._voice_lock = threading.RLock()
         self.stt_factory, self.tts, self.rewriter = stt_factory, tts, rewriter
@@ -174,6 +175,7 @@ class Controller(SoundboardMixin, TakesMixin, DevicesMixin, HotkeysMixin):
                 "rms_mix_rate": c.rvc.rms_mix_rate,
                 "denoise": c.rvc.denoise,
                 "block_time": c.rvc.block_time,
+                "hotkeys_enabled": self.hotkeys_enabled,
                 "output": self.output,
                 "monitor": getattr(self.player, "monitor", None) is not None,
                 "monitor_volume": getattr(self.player, "monitor_volume", 0.6),
@@ -747,6 +749,8 @@ class Controller(SoundboardMixin, TakesMixin, DevicesMixin, HotkeysMixin):
                 c.rvc.denoise = bool(val)
                 rvc_params[k] = c.rvc.denoise
                 self._save_prefs()
+            elif k == "hotkeys_enabled":
+                self.set_hotkeys_enabled(bool(val))
             elif k in RVC_GLOBAL_KEYS:
                 setattr(c.rvc, k, val if k == "f0method" else float(val))
                 rvc_params[k] = getattr(c.rvc, k)
@@ -789,6 +793,9 @@ class Controller(SoundboardMixin, TakesMixin, DevicesMixin, HotkeysMixin):
             self.set_language(p["language"])
         if "denoise" in p:
             self.cfg.rvc.denoise = bool(p["denoise"])
+        if "hotkeys_enabled" in p:
+            self.hotkeys_enabled = bool(p["hotkeys_enabled"])
+            self.segmenter.hotkeys_enabled = self.hotkeys_enabled
         if p.get("monitor"):
             try:
                 self.player.set_monitor(True)
@@ -807,6 +814,7 @@ class Controller(SoundboardMixin, TakesMixin, DevicesMixin, HotkeysMixin):
                      "output_device": getattr(self.player, "output_choice", "auto"),
                      "language": self.cfg.tts.text_lang, "setup_done": self.setup_done,
                      "denoise": self.cfg.rvc.denoise,
+                     "hotkeys_enabled": self.hotkeys_enabled,
                      "hotkeys": self.global_hotkeys()})
         if self.capture is not None:
             data["input_device"] = self.capture.choice

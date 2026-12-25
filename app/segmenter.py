@@ -54,6 +54,7 @@ class Segmenter:
         self._keyboard = None
         self._started = False
         self.force_ptt = False    # 即時變聲的「存成音檔」：一律按著錄（不管啟動模式設成什麼）
+        self.hotkeys_enabled = True   # 快捷鍵總開關（關掉時不讀按住說話鍵，介面上的按鈕照樣能用）
         self.max_s: float | None = None   # 不是 None 時取代 cfg.max_utterance_s（錄音可以比較長）
 
     @property
@@ -108,6 +109,10 @@ class Segmenter:
                     time.sleep(0.5)
 
     def _key_pressed(self) -> bool:
+        if self.ui_pressed.is_set():
+            return True
+        if not self.hotkeys_enabled:
+            return False
         if self._keyboard is None:
             try:
                 import keyboard  # 延後 import，測試環境不一定有
@@ -115,10 +120,9 @@ class Segmenter:
             except ImportError:
                 self._keyboard = False
         try:
-            hw = bool(self._keyboard) and self._keyboard.is_pressed(self.cfg.ptt_key)
+            return bool(self._keyboard) and self._keyboard.is_pressed(self.cfg.ptt_key)
         except Exception:  # noqa: BLE001  鍵名打錯等狀況不要讓整個執行緒掛掉
-            hw = False
-        return hw or self.ui_pressed.is_set()
+            return False
 
     # ---------- PTT ----------
     def _run_ptt(self):
